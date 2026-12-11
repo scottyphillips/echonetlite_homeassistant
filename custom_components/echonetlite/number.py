@@ -35,6 +35,17 @@ async def async_setup_entry(hass, config, async_add_entities, discovery_info=Non
             set(entity["instance"]["setmap"])
             - NON_SETUP_SINGLE_ENTITY.get(eojgc, {}).get(eojcc, set())
         ):
+            # Skip EPCs that pychonet decodes to labels; select.py creates a
+            # select entity for them under the same condition.
+            epc_function_data = entity["echonetlite"]._instance.EPC_FUNCTIONS.get(
+                op_code, None
+            )
+            if (
+                type(epc_function_data) == list
+                and type(epc_function_data[1]) == dict
+                and len(epc_function_data[1]) > 2
+            ):
+                continue
             if TYPE_NUMBER in _enl_op_codes.get(op_code, {}).keys():
                 entities.append(
                     EchonetNumber(
@@ -81,10 +92,7 @@ class EchonetNumber(EchonetEntity, NumberEntity):
             value = self.coordinator.data.get(self._code)
             if value is not None:
                 return int(value) - self._as_zero
-        # Fallback to connector data if coordinator data not available yet
-        value = self.coordinator._update_data.get(self._code)
-        if value is not None:
-            return int(value) - self._as_zero
+        # Coordinator data is not available until the first poll completes
         return None
 
     @property
