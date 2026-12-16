@@ -103,7 +103,7 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         # The temperature unit of echonet lite is defined as Celsius.
         # Set temperature_unit setting to Celsius,
         # HA's automatic temperature unit conversion function works correctly.
-        self._attr_temperature_unit = UnitOfTemperature.CELSIUS
+        self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
         self._attr_precision = PRECISION_WHOLE
         self._attr_target_temperature_step = 1
         if hasattr(ClimateEntityFeature, "TURN_ON"):
@@ -157,6 +157,10 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         self._enable_turn_on_off_backwards_compatibility = False
 
     @property
+    def native_current_temperature(self) -> float | None:
+        return self.current_temperature
+
+    @property
     def current_temperature(self) -> float | None:
         """Return the current room temperature."""
         _val = self.coordinator.data.get(ENL_HVAC_ROOM_TEMP)
@@ -164,6 +168,10 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         if _val in {0x7F, 0x80, 0x7E}:
             return None
         return _val
+
+    @property
+    def native_target_temperature(self) -> float | None:
+        return self.target_temperature
 
     @property
     def target_temperature(self) -> float | None:
