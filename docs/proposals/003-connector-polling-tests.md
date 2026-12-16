@@ -1,6 +1,6 @@
 # Proposal 003: Connector polling test suite
 
-> **Status:** Proposed
+> **Status:** Approved (2026-12-16, rev. 1 — approved after two review rounds; runtime budget relaxed to ~15 s in rev. 1)
 > **Created:** 2026-12-16 · **Source:** December 2026 codebase review session
 > **Related:** [001](001-test-foundation.md) provides the fixtures and the Wire batch-NAK
 > hook this suite needs.
@@ -116,12 +116,17 @@ pychonet's own suite, not here.)
    needs a genuine *timeout* rather than a rejection (T4), it uses 001's
    `drop_batches` hook with a lowered `message_timeout` (decision 2) — a NAK is not
    silence.
-2. **Time control**: T6/T7 monkeypatch `time.monotonic` rather than sleeping — the suite
-   must stay sub-second. Any test that drops requests via Wire `drop_batches` must
-   first `api.configure(message_timeout=3)`: pychonet waits `message_timeout` 0.1 s
-   ticks per dropped request, and the default (`MESSAGE_TIMEOUT = 200`) burns ~20 s —
-   measured 2026-12-16 at 20.0 s default vs 0.3 s with timeout 3 — which alone would
-   blow the §5 runtime budget.
+2. **Time control**: T6/T7 monkeypatch `time.monotonic` rather than sleeping. The
+   suite budget is **under ~15 s**, and the connector's own inter-batch backoff
+   sleeps are expected and stay: `poll_pychonet` sleeps 1.0 s after a batch that
+   timed out and 0.1 s otherwise (`connectors.py:801`), so an all-rejected run
+   costs seconds per batch (measured 2026-12-16: 2.3 s for three) and T2 repeats
+   that across several paths. Do not patch `asyncio.sleep` to force a tighter
+   number — pychonet uses it in its own reply-wait loop. Any test that drops
+   requests via Wire `drop_batches` must first `api.configure(message_timeout=3)`:
+   pychonet waits `message_timeout` 0.1 s ticks per dropped request, and the
+   default (`MESSAGE_TIMEOUT = 200`) burns ~20 s — measured 2026-12-16 at 20.0 s
+   default vs 0.3 s with timeout 3.
 3. **No real `ECHONETAPIClient`** where a stub suffices: T6 only needs `last_activity`;
    T5 needs `async_update_entry` on a `SimpleNamespace` config entry (as the Sharp
    fixture already does).
@@ -136,6 +141,8 @@ pychonet's own suite, not here.)
 ## 5. Validation checklist
 
 - [ ] `python -m pytest tests/test_connector_polling.py -v` green from the repo root.
-- [ ] Suite runtime under ~5 s (no real sleeps).
+- [ ] Suite runtime under ~15 s — the connector's own backoff sleeps
+      (`connectors.py:801`) are expected; only pychonet's per-request waits are
+      kept short (decision 2).
 - [ ] Full suite (`python -m pytest tests -v`) still green; Sharp file untouched.
 - [ ] `black --check .` clean.

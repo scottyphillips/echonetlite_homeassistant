@@ -1,6 +1,6 @@
 # Proposal 001: Test foundation — shared fixtures and runner
 
-> **Status:** Proposed (rev. 1, 2026-12-16 — post-review: per-device Wire profile, request-drop hook, `pythonpath` fix, corrected baseline counts)
+> **Status:** Approved (2026-12-16, rev. 2 — approved after two review rounds; **lands first**, 003 depends on it. Gate: the §5 extraction check — the Sharp suite must still pass its 160 tests after the Wire move.)
 > **Created:** 2026-12-16 · **Source:** December 2026 codebase review session
 > **Related:** [002](002-pure-function-tests.md), [003](003-connector-polling-tests.md) depend on this foundation.
 
