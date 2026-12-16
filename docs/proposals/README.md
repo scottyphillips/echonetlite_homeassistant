@@ -17,10 +17,10 @@ Proposal IDs are stable and never reused. Status values:
 
 | ID | Title | Status | Created | Notes |
 |---|---|---|---|---|
-| [001](001-test-foundation.md) | Test foundation: shared fixtures and runner | Proposed | 2026-12-16 | Prerequisite for 002/003. Step-0 baseline done: suite green (160/160) with frame-bootstrap conftest + `requirements-dev.txt`; fixture extraction and `pytest.ini` still Proposed. |
+| [001](001-test-foundation.md) | Test foundation: shared fixtures and runner | Implemented | 2026-12-16 | Implemented via PR #287 (rev. 3, `0543571`): shared fixtures + repaired `make_connector`; 6 connector-factory tests drive the real `ECHONETConnector` end to end. Full suite 195 passed / 1 skipped. |
 | [002](002-pure-function-tests.md) | Pure-function test batch | Proposed | 2026-12-16 | Five independently approvable items; no Home Assistant instance needed. |
-| [003](003-connector-polling-tests.md) | Connector polling test suite | Proposed | 2026-12-16 | Batch timeouts, MPC backoff, STATMAP reconciliation, push merging. Depends on 001. |
-| [004](004-review-findings-regressions-and-fixes.md) | Review findings: regressions and fixes | Proposed | 2026-12-16 | Two defects found in the December 2026 review, each with a test that fails first. |
+| [003](003-connector-polling-tests.md) | Connector polling test suite | Proposed | 2026-12-16 | Batch timeouts, MPC backoff, STATMAP reconciliation, push merging. Depends on 001. T1/T2 batch-selection constraint (NAK on map/identity EPCs is not counted as failure) applies. Lands after 004. |
+| [004](004-review-findings-regressions-and-fixes.md) | Review findings: regressions and fixes | Proposed | 2026-12-16 | Rev. 2 (2026-12-16): F2 redesigned around `enumerate_instances` (pychonet's encoder rejects an unknown EOC before any frame is sent, aborting setup for the whole host); F1 reclassified as latent hardening. **Awaiting review — not approved, no code.** Lands before 003. |
 | [005](005-setup-config-flow-platform-coverage.md) | Setup, config flow and platform coverage (direction-level) | Proposed | 2026-12-16 | Direction-level only — each area needs a scoping decision before it becomes a spec. |
 | [006](006-number-platform-hardening-and-regressions.md) | Number platform hardening and regressions | Implemented | 2026-12-16 | Merged via PR #286 (`4eb9f49`). F1 shared label-dict predicate (shape A, defect) + rev-2 guards in connectors.py/switch.py; F2/F3 regression guards; F4 deferred. |
 
