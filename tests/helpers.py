@@ -95,6 +95,11 @@ class Wire:
     def subscribe(self, callback):
         self.callback = callback
 
+    def register_multicast_from_host(self, host):
+        """No-op mirror of UDPServer.register_multicast_from_host
+        (udpserver.py:46) — enumerate_instances calls it on the server's
+        ``_server`` (config_flow.py:109); the Wire has no multicast to keep."""
+
     @staticmethod
     def _intersects(batches, epcs):
         return any(set(batch) & set(epcs) for batch in batches)
