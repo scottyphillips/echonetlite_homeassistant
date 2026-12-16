@@ -1,17 +1,38 @@
 # Proposal 004: Review findings — regressions and fixes
 
-> **Status:** Proposed — two defects with minimal fixes; each ships a test that fails
-> before the fix and passes after.
+> **Status:** Proposed (rev. 2 — revised 2026-12-16 per Claude's review brief: F2
+> redesigned around `enumerate_instances`, F1 reclassified as latent hardening.
+> **Not approved, no code yet.**)
 > **Created:** 2026-12-16 · **Source:** December 2026 cross-project codebase review
+> **Baseline:** master `0543571` (after the PR #287 merge) — full suite there:
+> **196 collected, 195 passed, 1 skipped**. Every claim below was re-run against
+> this baseline on 2026-12-16 (rev. 1 cited `1a31324`; `__init__.py`,
+> `base_entity.py` and `config_flow.py` are unchanged between the two — line
+> references re-verified).
 > **Related:** Fixes follow the test-first order of [001](001-test-foundation.md) fixtures.
 > PR #281 items are noted below as blocked-on-merge.
 
-Both findings were located by static review; both are verified against the current
-master (`1a31324`). Neither has a fix applied yet — this proposal specifies them.
+Two findings, both verified against the rev. 2 baseline with the evidence inline.
+Neither has a fix applied yet — this proposal specifies them.
 
 ---
 
 ## F1 — `unload_config_entry` unregisters only the last discovered host
+
+**Severity: latent hardening** (reclassified 2026-12-16). The config flow creates
+exactly one host per entry, so the multi-host teardown bug is unreachable through
+the UI — verified against `0543571`:
+
+- the config-flow schema has a single required `"host"` field
+  (`config_flow.py:53`);
+- setup writes the entry back as one host for all instances —
+  `data={"host": host, "instances": instances}` (`__init__.py:268-270`);
+- the IP-change path rewrites every instance of the entry to the new single host
+  and sets `data["host"] = host` (`config_flow.py:143, 159-160`).
+
+A multi-host entry therefore requires hand-crafted or migrated entry data. The fix
+is small and structurally correct, so it stays in scope — but it is hardening, not
+a live regression.
 
 ### Problem (`custom_components/echonetlite/__init__.py`)
 
@@ -76,59 +97,85 @@ Then update the loop-body references to `host` at `:300, 314, 325, 335, 351, 367
 unchanged — a one-element set, same unregister call — while multi-host entries now
 clean up completely.
 
-### Guarding test (fails before the fix)
+### Guarding tests (both fail before the fix)
 
 `tests/test_unload_closure.py` — drive `async_setup_entry` with a monkeypatched
-`enumerate_instances` returning two instances on two different hosts (Wire loopback per
-host, or a stubbed `ECHONETAPIClient`), assert `server._state` and `_update_callbacks`
-contain both hosts during setup. Then trigger the entry unload (HA runs the
-`async_on_unload` callback registered at `:196`) and assert **both** hosts are gone from
-`_state`, `_update_callbacks` and `_receive_callbacks`. Before the fix, the first host
-remains — the test fails; after, it passes.
+`enumerate_instances` (Wire loopback per host, or a stubbed `ECHONETAPIClient`):
 
-## F2 — `EOJX_CLASS[gc][cc]` KeyError on unknown device classes
+1. **Two hosts, default prefs.** Enumeration returns two instances on two different
+   hosts; assert `server._state` and `_update_callbacks` contain both hosts during
+   setup. Trigger the entry unload (HA runs the `async_on_unload` callback registered
+   at `:196`) and assert **both** hosts are gone from `_state`, `_update_callbacks`
+   and `_receive_callbacks`. Before the fix, the first host remains — the test fails.
 
-### Problem (`custom_components/echonetlite/base_entity.py:19-42`)
+2. **`pref_disable_new_entities=True`.** The pref guard (`__init__.py:220`) skips
+   discovery and the `:221-225` host assignment, but the Pass 1 loop (`:284-289`)
+   runs **outside** that guard and still reassigns the outer `host` per instance —
+   verified at `0543571`. The test seeds `entry.data["instances"]` with two
+   instances on two hosts, sets the pref, and asserts: `enumerate_instances` was
+   never called, Pass 1 still ran, and after unload **both** hosts are unregistered.
+   Before the fix only the last host is unregistered — the test fails.
 
-The `device_info` property resolves the device model with a direct double index
-(`:41`, function-level import at `:22`):
+## F2 — Unknown device classes abort enumeration for the whole host
+
+### Problem (`custom_components/echonetlite/config_flow.py:190-201`)
+
+Rev. 1 targeted `base_entity.py:41` (the direct `EOJX_CLASS[gc][cc]` index in
+`device_info`). That was the wrong layer — **verified 2026-12-16 at `0543571`**:
+pychonet's encoder rejects an unknown EOC *before any frame is sent*, so
+`getAllPropertyMaps` raises and the entity layer is never reached:
+
+- unknown group (`0xFF/0xFF`) → `ValueError: Value 0xff not a valid SEO Group code`
+- unknown class (`0x01/0xFF`) → `ValueError: Value 0xff missing from SEO Class
+  table. Check current ECHONETlite specs for any update.`
+
+(both raised from `buildEchonetMsg`, `pychonet/lib/functions.py:116-125`, inside
+`echonetMessage`; reproduced against the installed pychonet with a no-op server).
+
+`enumerate_instances` calls `server.getAllPropertyMaps(host, eojgc, eojcc, instance)`
+in a `while ... is False` retry loop (`config_flow.py:196-201`) for **every**
+instance discovered at the host. The `ValueError` escapes the loop and the
+function, so a single unknown-class object fails the entire enumeration —
+**every device at that address is blocked from setup**. That blast radius is why
+this outranks the new-test work. The `base_entity.py:41` change is **dropped**:
+with enumeration guarding upstream, `device_info` is no longer reachable with an
+unknown EOC through the normal flow, so the property needs no change.
+
+### Exact fix (guard before the call)
+
+In the `enumerate_instances` instance loop, skip objects whose EOC pychonet
+cannot encode, logging a warning that carries the codes:
 
 ```python
-"model": EOJX_CLASS[self.coordinator._eojgc][self.coordinator._eojcc],
+if eojgc not in EOJX_GROUP or eojcc not in EOJX_CLASS.get(eojgc, {}):
+    _LOGGER.warning(
+        f"{host} - Skipping instance {eojgc}-{eojcc}-{instance}: "
+        "EOC not in pychonet's ECHONET Lite tables"
+    )
+    continue
 ```
 
-`EOJX_CLASS` is pychonet's fixed ECHONET Lite class table
-(`pychonet/pychonet/lib/eojx.py:19-231`, a nested `{group: {class: name}}` dict). A
-device reporting an EOC outside the table (device classes added in later spec
-revisions, vendor extensions) raises a bare `KeyError` when HA queries `device_info`:
-the entity platform catches per-entity errors, so the failure surfaces as a missing
-entity plus a traceback that never says *which* EOC was unknown. Contrast
-`get_name_by_epc_code` (`__init__.py:107-116`), which already degrades gracefully with
-a report-me warning and a `"(code)"` fallback. pychonet's own encoder touches the same
-table but its class-miss path raises a descriptive `ValueError` ("missing from SEO
-Class table. Check current ECHONETlite specs for any update.",
-`pychonet/pychonet/lib/functions.py:124-130`).
+Import `EOJX_GROUP`/`EOJX_CLASS` from `pychonet.lib.eojx`. Table shapes verified
+at `0543571`: 8 groups; `0x01` known with `0x35` inside it; `0xFF` unknown in
+both tables. One trap worth writing down: `EOJX_GROUP[gc]` maps to the group
+**name string**, so class membership must be checked against `EOJX_CLASS[gc]` —
+`eojcc in EOJX_GROUP[gc]` raises `TypeError: 'in <string>' requires string as
+left operand` for an int (hit while verifying this proposal).
 
-### Exact fix (one expression)
+`base_entity.py` stays untouched.
 
-```python
-"model": EOJX_CLASS.get(self.coordinator._eojgc, {}).get(
-    self.coordinator._eojcc,
-    f"Unknown ({self.coordinator._eojgc:#04x}-"
-    f"{self.coordinator._eojcc:#04x})",
-),
-```
+### Guarding tests (fail before the fix)
 
-Unknown EOCs then yield a visible-but-tolerated device model, matching the EPC
-fallback convention. The model string itself carries the unknown codes, so no extra
-logging is needed (a property is an awkward place for side effects anyway).
+One supported and one unsupported object **at the same host**:
 
-### Guarding test
-
-- Known EOC (e.g. gc=0x01, cc=0x30) → model equals `EOJX_CLASS[0x01][0x30]` verbatim
-  (regression guard).
-- Unknown EOC (e.g. gc=0xFF, cc=0xFF) → entity constructs, model is exactly
-  `"Unknown (0xff-0xff)"`, no exception.
+- Unsupported = unknown class (`0x01/0xFF`) in one case and unknown group
+  (`0xFF/0xFF`) in another — both rejection paths (class table vs group table)
+  covered.
+- Supported = a known object (e.g. `0x01/0x35`). Assert `enumerate_instances`
+  returns exactly the supported instance, and that a warning naming the skipped
+  codes is logged.
+- Before the fix the `ValueError` escapes and the supported instance is lost
+  too — the tests fail on the assert (or error).
 
 ## Blocked-on-merge: PR #281 test gaps
 
@@ -136,11 +183,21 @@ PR #281 (Rinnai gas meter usage spikes) adds `RinnaiGasSensor`/`RinnaiGasReading
 Recorder backfill path (`_async_get_recorded_liters`, the only externally-coupled
 branch) and the 5 m³ reset boundary (5000 accepted / 5001 skipped) have no tests yet.
 These become part of this proposal's scope **only if and when that PR merges** — tracked
-here so the gap is not forgotten.
+here so the gap is not forgotten. (Still unmerged as of 2026-12-16; no `gh` CLI
+available to query the API — carried over from the earlier readiness check.)
 
 ## Validation checklist
 
-- [ ] F1 test fails on master before the fix, passes after.
-- [ ] F2 tests fail (KeyError) before the fix, pass after.
-- [ ] Full suite green from the repo root; Sharp file untouched.
+All boxes open — nothing here is approved or implemented yet (per the review brief,
+2026-12-16).
+
+- [ ] F1 test 1 (two hosts, default prefs) fails on master before the fix, passes after.
+- [ ] F1 test 2 (`pref_disable_new_entities=True`) fails before the fix, passes after;
+      asserts discovery was skipped, Pass 1 ran, and both hosts unregistered.
+- [ ] F2 tests (unknown class `0x01/0xFF`, unknown group `0xFF/0xFF`; supported
+      object survives at the same host; warning names the skipped codes) fail before
+      the fix, pass after.
+- [ ] `base_entity.py` untouched (verify by diff).
+- [ ] Full suite green from the repo root; baseline at `0543571` is 196 collected /
+      195 passed / 1 skipped; Sharp file untouched.
 - [ ] `black --check .` and flake8 gate (`E9,F63,F7,F82`) clean.
