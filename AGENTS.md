@@ -78,6 +78,8 @@ claim a gate is green without pasting its real output.
 
 Volatile state is *not* duplicated here — check `docs/proposals/README.md`
 and `git log --oneline -5`. Durable rule until it changes: **004 lands before
-003** (003's T1/T2 batch constraints depend on the NAK finding in 004's
-baseline, and 004's enumeration guard removes the setup-wide abort that would
-otherwise poison connector tests).
+003** — 004 fixes something that can hurt users (an unknown-EOC object blocks
+setup for every device at the host, and discovery re-runs on every setup).
+(The NAK batch finding came from 001's test work, not 004, and 003's
+connector tests never go through discovery — an earlier version of this rule
+gave those as reasons and was wrong.)

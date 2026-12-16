@@ -1,12 +1,12 @@
 # Proposal 004: Review findings — regressions and fixes
 
-> **Status:** Proposed (rev. 3 — revised 2026-12-16 per Claude's second brief:
-> F2 blast radius extended to re-discovery, F2-first work order recorded. Rev. 2
-> had already applied the first brief: F2 redesigned around `enumerate_instances`,
-> F1 reclassified as latent hardening.
-> **Not approved, no code yet. Implementation lands as a PR, merged only after
-> review approval.** F2 is implemented before F1 — it is the finding that can
-> hurt users.)
+> **Status:** Approved (rev. 4 — 2026-12-16, per Claude's review verdict:
+> approved with two changes, both applied in this revision — all-unsupported
+> host handling (`ErrorConnect` + test) and the corrected recovery claim.
+> Rev. 3 recorded the second review brief, rev. 2 the first.)
+> **Implementation order: F2 first, then F1, test-first, on a branch, PR left
+> open — merged only after approval.** F2 precedes F1 because it is the finding
+> that can hurt users.
 > **Created:** 2026-12-16 · **Source:** December 2026 cross-project codebase review
 > **Baseline:** master `0543571` (after the PR #287 merge) — full suite there:
 > **196 collected, 195 passed, 1 skipped**. Every claim below was re-run against
@@ -152,7 +152,14 @@ catches only `ErrorConnect`, `TimeoutError`/`asyncio.TimeoutError` and
 caught**, so it propagates out of `async_setup_entry` and the entry fails to
 load. Consequence: a device firmware update that adds one object with an EOC
 pychonet doesn't know breaks a *previously working* install at the next HA
-start or reload — the user cannot recover without editing entry data by hand.
+start or reload. There is a recovery path, though — the rev. 3 wording
+("cannot recover without editing entry data by hand") **overstated it**
+(Claude's review, 2026-12-16; verified in code the same day): turning off
+"Enable newly added entities" sets `pref_disable_new_entities`, the `:220`
+guard then skips discovery entirely, and Pass 1 iterates the *stored*
+`entry.data["instances"]` (`:278, 284`) — so the entry loads from stored data
+without ever touching the unknown object. The fix below still matters: it
+removes the failure and the manual workaround both.
 The `base_entity.py:41` change is **dropped**:
 with enumeration guarding upstream, `device_info` is no longer reachable with an
 unknown EOC through the normal flow, so the property needs no change.
@@ -168,8 +175,28 @@ if eojgc not in EOJX_GROUP or eojcc not in EOJX_CLASS.get(eojgc, {}):
         f"{host} - Skipping instance {eojgc}-{eojcc}-{instance}: "
         "EOC not in pychonet's ECHONET Lite tables"
     )
+    skipped.append((eojgc, eojcc, instance))
     continue
 ```
+
+**All-unsupported host** (Claude's review, 2026-12-16): if the loop finishes
+with `instance_list` empty and something was skipped, raising a bare empty
+list would let the config flow create an entry with no devices and no
+explanation. Instead, after the loop:
+
+```python
+if not instance_list and skipped:
+    codes = ", ".join(f"{gc}-{cc}-{ci}" for gc, cc, ci in skipped)
+    raise ErrorConnect(
+        f"no_supported_devices: every discovered instance at {host} has an "
+        f"EOC unknown to pychonet ({codes})"
+    )
+```
+
+`ErrorConnect` already slots into every caller: setup catches it at
+`__init__.py:245-248` (`ConfigEntryNotReady` with the message), the config
+flow shows it at `config_flow.py:376-377` (`errors["base"]`), and the IP-change
+path logs it (`:266-271`).
 
 Import `EOJX_GROUP`/`EOJX_CLASS` from `pychonet.lib.eojx`. Table shapes verified
 at `0543571`: 8 groups; `0x01` known with `0x35` inside it; `0xFF` unknown in
@@ -192,6 +219,10 @@ One supported and one unsupported object **at the same host**:
   codes is logged.
 - Before the fix the `ValueError` escapes and the supported instance is lost
   too — the tests fail on the assert (or error).
+- **All-unsupported host** (rev. 4): a host whose discovered instances are
+  *all* unknown raises `ErrorConnect` whose message says no supported devices
+  and names the skipped EOCs — no silent empty entry. Before the fix the
+  `ValueError` escapes instead, so the test fails.
 
 ## Blocked-on-merge: PR #281 test gaps
 
