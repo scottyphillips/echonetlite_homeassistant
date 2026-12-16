@@ -61,6 +61,8 @@ from custom_components.echonetlite.const import (
     CONF_FORCE_POLLING,
 )
 
+LOGGER = "custom_components.echonetlite.connectors"
+
 
 @pytest.fixture(autouse=True)
 def _isolate_host_semaphores():
@@ -176,6 +178,26 @@ async def test_t1_partial_batch_nak_serves_the_rest(wire, make_connector, caplog
     # singleton log, which formats with hex()).
     assert "did not respond to EPCs [242, 243] — skipping batch" in caplog.text
     assert "1 batch(es) timed out and were skipped" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_t1_skipped_values_stay_cached(make_connector):
+    """Skipped values survive a partial poll: the normal-poll merge
+    ``{**(self.data or {}), **new_data}`` (connectors.py:506) keeps
+    cached entries the fresh poll did not return — here 0xF1, which a
+    skipped batch would have carried. A regression to ``dict(new_data)``
+    drops them and this test fails. Unit-level stub per proposal
+    decision 3; reconcile clock parked so only the normal merge is
+    exercised.
+    """
+    connector = make_connector()
+    await connector.startup()
+    connector._last_statmap_reconcile = time.monotonic()
+    connector.data = {0xF1: b"cached"}
+    _stub_poll(connector, {0x80: b"\x30"}, {0x80: b"\x30"})
+    data = await connector._async_update_data()
+    assert data[0xF1] == b"cached"
+    assert data[0x80] == b"\x30"
 
 
 # ---------------------------------------------------------------- T2 ----
@@ -311,12 +333,16 @@ async def test_t4_singleton_not_in_full_list_is_skipped(wire, make_connector):
 
 
 @pytest.mark.asyncio
-async def test_t5_mpc_capacity_two_floors_at_min_batch_size(mpc_connector):
-    """``max(capacity, MIN_UPDATE_BATCH_SIZE, batch_size_max - 1)``
-    (connectors.py:515-517) with capacity 2 and batch size 4: the MIN
-    term binds → 3. The MIN term only binds when ``batch_size_max - 1``
-    is <= 3, i.e. batch size <= 4 — with the default 10, capacity 2 would
-    yield 9, above the demonstrated capacity (PR finding F3).
+async def test_t5_mpc_capacity_two_shrinks_to_three_at_batch_size_four(
+    mpc_connector,
+):
+    """Capacity 2 at batch size 4: ``max(2, MIN_UPDATE_BATCH_SIZE, 4 - 1)``
+    = max(2, 3, 3) = 3 (connectors.py:515-517) — at this batch size the
+    MIN floor and the ``batch_size_max - 1`` term tie, so this test does
+    not discriminate the floor; its unique effect is covered by
+    test_t5_mpc_min_floor_refuses_to_shrink. With the default 10,
+    capacity 2 would yield 9, above the demonstrated capacity (PR
+    finding F3).
     """
     connector, updates = mpc_connector
     connector._user_options[CONF_BATCH_SIZE_MAX] = 4
@@ -326,6 +352,26 @@ async def test_t5_mpc_capacity_two_floors_at_min_batch_size(mpc_connector):
     assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 3}
     assert connector._user_options[CONF_BATCH_SIZE_MAX] == 3
     assert data[0x80] == b"\x30"
+
+
+@pytest.mark.asyncio
+async def test_t5_mpc_min_floor_refuses_to_shrink(mpc_connector):
+    """The MIN_UPDATE_BATCH_SIZE floor is the only thing preventing a
+    shrink below 3: at batch size 3 with capacity 2,
+    ``max(2, 3, 3 - 1)`` = 3 >= 3 → UpdateFailed "rejected batch even at
+    minimum size" and nothing persisted (connectors.py:515-522). Without
+    the floor term, max(2, 2) = 2 would shrink below the minimum and
+    this test fails. The floor changes the result only for batch sizes
+    <= 3 — at 4 it ties with the ``bs - 1`` term (see the preceding
+    test); PR finding F3.
+    """
+    connector, updates = mpc_connector
+    connector._user_options[CONF_BATCH_SIZE_MAX] = 3
+    connector._make_batch_request_flags()
+    _stub_poll(connector, EchonetMaxOpcError(2), {0x80: b"\x30"})
+    with pytest.raises(UpdateFailed, match="minimum size"):
+        await connector._async_update_data()
+    assert updates == []
 
 
 @pytest.mark.asyncio
@@ -649,6 +695,3 @@ async def test_t8_empty_ntfmap_is_a_noop(make_connector, monkeypatch):
     )
     await connector.async_update_callback(isPush=True)
     assert touched == []
-
-
-LOGGER = "custom_components.echonetlite.connectors"
