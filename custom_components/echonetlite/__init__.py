@@ -232,6 +232,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
         # make sure multicast is registered with the local IP used to reach this host
+        # Proposal 004 F1 (PR #288 review): record the host BEFORE enumeration
+        # can raise — a setup that fails in discovery must still unregister it.
+        hosts_touched.add(host)
         server.register_multicast(host)
 
         try:

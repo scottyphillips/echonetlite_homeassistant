@@ -25,9 +25,11 @@ from types import MappingProxyType
 import pytest
 import pytest_asyncio
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.exceptions import ConfigEntryNotReady
 from pychonet import ECHONETAPIClient
 
 import custom_components.echonetlite as einit
+from custom_components.echonetlite.config_flow import ErrorConnect
 from custom_components.echonetlite.const import DOMAIN
 
 HOST_A = "10.44.0.11"
@@ -163,3 +165,29 @@ async def test_pref_disable_new_entities_still_unregisters_every_host(
 
     assert HOST_A not in setup_env._state  # red before the fix
     assert HOST_B not in setup_env._state
+
+
+@pytest.mark.asyncio
+async def test_failed_discovery_still_unregisters_host(
+    fake_hass, wire, setup_env, monkeypatch
+):
+    """A discovery failure must not leak the host. master's closure read the
+    assigned `host`, so even a setup that failed in discovery unregistered it;
+    hosts_touched must see the host BEFORE enumerate_instances can raise
+    (PR #288 review finding, Claude 2026-12-16)."""
+
+    async def _stub_enumerate(hass, host):
+        raise ErrorConnect("cannot_connect")
+
+    monkeypatch.setattr(einit, "enumerate_instances", _stub_enumerate)
+    # Partial state, as a failed enumerate would leave behind.
+    setup_env._state[HOST_A] = {"available": True, "instances": {}}
+
+    entry = _make_entry({"host": HOST_A, "instances": [_instance(HOST_A)]})
+    with pytest.raises(ConfigEntryNotReady):
+        await einit.async_setup_entry(fake_hass, entry)
+
+    for callback in entry._on_unload:
+        callback()
+
+    assert HOST_A not in setup_env._state  # red without the one-line fix
