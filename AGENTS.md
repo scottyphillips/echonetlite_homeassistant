@@ -44,9 +44,10 @@ claim a gate is green without pasting its real output.
 - **Proposal-first**: no code lands without an approved proposal
   (`docs/proposals/README.md` has the status table). Implement test-first:
   the guarding test is written, run and shown **failing** before the fix.
-- Branches: `fix/<topic>` (or `feat/…`); PRs opened with `gh pr create`
-  (gh is installed and authenticated). **PR descriptions carry the review
-  notes — never add PR-note files to the repo.**
+- Branches: `fix/<topic>` (or `feat/…`); implementations open as PRs with
+  `gh pr create` (gh is installed and authenticated) and are **merged only
+  after review approval — never straight to master**. **PR descriptions carry
+  the review notes — never add PR-note files to the repo.**
 - On merge: update the proposal status row in `docs/proposals/README.md`.
 - Every claim in a proposal/PR/test-docstring must be reproducible by the
   command shown; counts drift, so state the baseline commit.

@@ -1,8 +1,12 @@
 # Proposal 004: Review findings — regressions and fixes
 
-> **Status:** Proposed (rev. 2 — revised 2026-12-16 per Claude's review brief: F2
-> redesigned around `enumerate_instances`, F1 reclassified as latent hardening.
-> **Not approved, no code yet.**)
+> **Status:** Proposed (rev. 3 — revised 2026-12-16 per Claude's second brief:
+> F2 blast radius extended to re-discovery, F2-first work order recorded. Rev. 2
+> had already applied the first brief: F2 redesigned around `enumerate_instances`,
+> F1 reclassified as latent hardening.
+> **Not approved, no code yet. Implementation lands as a PR, merged only after
+> review approval.** F2 is implemented before F1 — it is the finding that can
+> hurt users.)
 > **Created:** 2026-12-16 · **Source:** December 2026 cross-project codebase review
 > **Baseline:** master `0543571` (after the PR #287 merge) — full suite there:
 > **196 collected, 195 passed, 1 skipped**. Every claim below was re-run against
@@ -137,7 +141,19 @@ in a `while ... is False` retry loop (`config_flow.py:196-201`) for **every**
 instance discovered at the host. The `ValueError` escapes the loop and the
 function, so a single unknown-class object fails the entire enumeration —
 **every device at that address is blocked from setup**. That blast radius is why
-this outranks the new-test work. The `base_entity.py:41` change is **dropped**:
+this outranks the new-test work.
+
+**Re-discovery makes this worse than a one-time setup failure** (verified at
+`0543571`, second review pass): discovery runs on *every* config-entry setup by
+default — the `if not entry.pref_disable_new_entities:` guard (`__init__.py:220`)
+wraps the `enumerate_instances` call (`:240-243`) — and the setup error handling
+catches only `ErrorConnect`, `TimeoutError`/`asyncio.TimeoutError` and
+`asyncio.CancelledError` (`:245-254`). The encoder's `ValueError` is **not
+caught**, so it propagates out of `async_setup_entry` and the entry fails to
+load. Consequence: a device firmware update that adds one object with an EOC
+pychonet doesn't know breaks a *previously working* install at the next HA
+start or reload — the user cannot recover without editing entry data by hand.
+The `base_entity.py:41` change is **dropped**:
 with enumeration guarding upstream, `device_info` is no longer reachable with an
 unknown EOC through the normal flow, so the property needs no change.
 
