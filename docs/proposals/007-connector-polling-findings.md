@@ -1,12 +1,12 @@
-# 007 — Connector polling findings: dead `best_effort`, unreachable branches, MPC shrink formula
+# 007 — Connector polling findings: dead `best_effort`, unreachable branches, MPC shrink formula, verification-timeout escape
 
-> **Status:** Proposed (rev. 1) — four independently approvable items (the 002 pattern). F1 and F2 are documentation/dead-code cleanups with no behaviour change; **F3 and F4 are runtime defects** and land test-first. Rev. 1 (2026-12-17) incorporates the PR #290 review: F4 added (`poll_pychonet_specific` timeout escape); F2 point 2 softened and point 4 corrected (the merge retains prior values — "serving cached data" is accurate for the poll/reconcile paths); F3's equivalence argument deleted (false for capacity ≥ bs), the config-entry persistence trade-off recorded, severity softened; F1's scope extended to the hyphenated "best-effort" docstrings.
+> **Status:** Proposed (rev. 2) — four independently approvable items (the 002 pattern). F1 and F2 are documentation/dead-code cleanups with no behaviour change; **F3 and F4 are runtime defects** and land test-first. Rev. 1 incorporated the first #290 review (F4 added; F2 points 2/4 corrected; F3 equivalence argument deleted, trade-off recorded, severity softened; F1 scope extended to the hyphenated "best-effort" docstrings). Rev. 2: F2 point 5 aligned with point 4; F3 arithmetic corrected (four failed cycles; seven shrinks below the floor) and the trade-off justification fixed; F4 extended to `EchonetMaxOpcError` (two guard tests).
 > **Created:** 2026-12-17
 > **Source:** F1-F3 from the review of PR #289 (proposal 003's tests-only suite, merged `a591e7d`) — reported 2026-12-17 and deliberately kept out of the tests-only PR; F4 found while reviewing this draft. Rolled up here so each item can be approved and landed on its own.
 > **Baseline:** master `55af803` — production code is identical to `1a49a3a` (003 added tests only), so every line reference below is unchanged from review time. Suite: 231 passed / 1 skipped. pychonet 2.8.2 in the Python 3.14 venv (pins: `requirements-dev.txt`, `manifest.json`).
 > **Related:** [003](003-connector-polling-tests.md) (the suite these findings came from), [002](002-pure-function-tests.md) (independently-approvable items), [004](004-review-findings-regressions-and-fixes.md) (findings-proposal structure).
 
-Four items from the #289 review of `connectors.py`'s polling paths, plus F4 found in review of this draft. Each section gives severity, the verified problem with line references and a reproduce command, options with a recommendation, and the test impact. All line references were re-verified at the baseline commit.
+Three items from the #289 review of `connectors.py`'s polling paths, plus F4 found in review of this draft. Each section gives severity, the verified problem with line references and a reproduce command, options with a recommendation, and the test impact. All line references were re-verified at the baseline commit.
 
 ## F1 — `poll_pychonet`'s `best_effort` parameter is dead, and the comment justifying it is wrong
 
@@ -66,7 +66,7 @@ Verified against the installed pychonet 2.8.2 (`.venv/lib/python3.14/site-packag
 2. **`is None` (batch :819-827; singleton :900-905) is reachable only for single-EPC batches whose EPC yields no value.** A multi-EPC batch always returns a dict: every attribute gets an entry (decoded/hex from the state cache, `EchonetInstance.py:216-281`; `None` for EPCs not in state, :222 and :286-288), so the `None` returns (:289-292) cannot fire for them. A single-EPC batch returns the bare value (:289-290) — `None` when the state entry is missing (:222), when the EPC has no lookup-table entry (the second pass appends `None`, :286-288), or when the decoder itself returns `None`. The STATMAP reconcile polls `[[0x80]]` (single-EPC), so the branch is production-reachable — but only in those no-value cases.
 3. **The cause attribution is wrong.** Bare `None` means the EPC yielded no value (point 2's causes) — queue-busy is neither necessary nor sufficient (a *successful* response for an uncached EPC also yields `None`; busy + cached EPC yields a decoded dict). The comment (:820-821), the log (:823) and the docstring (:759, "None — pychonet _waiting queue was busy") all say "queue busy". The singleton `is None` branch additionally conflates two shapes: a retry-exhausted timeout leaves `singleton_data = None` (:878; assigned only on success, :881) and falls into the same "queue busy" log — double-logged after the :893-898 warning.
 4. **"Serving cached data" is accurate for the poll/reconcile paths — and overstates only at setup.** An EPC omitted from `update_data` keeps its previous value through the merge (`merged = {**(self.data or {}), **new_data}`, :502-506 — the comment there says exactly this — and reconcile's `merged.update(recon_data)`, :507/:643). There is nothing to fall back on only where `self.data` is cold: the setup path. So the log wording stands; only its cause half is wrong (point 3).
-5. **The contract docstring (:757-766) conflates shapes.** "False — request was sent but device did not respond" describes a return `update()` never produces; "None (queue busy) is treated as a cache-serve" is wrong on both cause (point 3) and effect (point 4).
+5. **The contract docstring (:757-766) conflates shapes.** "False — request was sent but device did not respond" describes a return `update()` never produces; "None (queue busy) is treated as a cache-serve" has the cause wrong (point 3) and the effect overstated only at setup (point 4).
 
 Reproduce the pychonet side: `sed -n '273,295p' .venv/lib/python3.14/site-packages/pychonet/EchonetInstance.py` (the False→TimeoutError conversion and the bare-value/None returns); the connector side: `sed -n '803,844p' custom_components/echonetlite/connectors.py`.
 
@@ -86,7 +86,7 @@ A multi-EPC busy/cold batch returns a dict containing `None` values for uncached
 
 ## F3 — MPC shrink can pick a batch size above the demonstrated capacity
 
-**Severity:** convergence defect — a runtime issue, not a permanent fault: the old formula does converge, one step per failed cycle, but every intermediate size above the demonstrated capacity fails along the way (e.g. capacity 5 at the default size: five failed cycles from 10 down to 5). Below the MIN floor (capacity < 3) both formulas end in a persistent `UpdateFailed` at bs=3 — identical end state; the new formula reaches it in one step instead of eight. Changes production behaviour → test-first.
+**Severity:** convergence defect — a runtime issue, not a permanent fault: the old formula does converge, one step per failed cycle, but every intermediate size above the demonstrated capacity fails along the way (e.g. capacity 5 at the default size: four failed cycles — persisting 9, 8, 7, 6, each cycle's in-flight retry also exceeding capacity — then the cycle at bs 6 shrinks to 5 and its retry succeeds). Below the MIN floor (capacity < 3) both formulas end in a persistent `UpdateFailed` at bs=3 — identical end state; the old formula takes seven shrinks to get there, the new one a single step. Changes production behaviour → test-first.
 
 ### Problem (connectors.py:515-517)
 
@@ -118,7 +118,7 @@ The refuse check is unchanged. Edge cases: capacity 0 or 1 → MIN floor 3 (if t
 
 ### Trade-off (recorded, not a blocker)
 
-The new batch size is persisted to the config entry (:524-530). Jumping straight to capacity means one odd short response (capacity 0 or 1) pins the device at the MIN floor of 3 until someone changes the option; the old formula steps down more cautiously. The fix is still recommended — every intermediate size above the demonstrated capacity fails anyway, so the cautious path only stretches the failure run — but the persistence trade-off should be a conscious choice when F3 is approved.
+The new batch size is persisted to the config entry (:524-530). Jumping straight to capacity means one odd short response (capacity 0 or 1) pins the device at the MIN floor of 3 until someone changes the option — MPC only fires on failure, so the new formula never recovers upward; the old formula would drop to 9 and keep working. The fix is still recommended — for a genuine capacity limit the one-step jump removes the whole failure run — but the persistence trade-off should be a conscious choice when F3 is approved.
 
 ### Test impact (test-first: guards updated/added before the formula change)
 
@@ -131,7 +131,7 @@ The new batch size is persisted to the config entry (:524-530). Jumping straight
 
 Landing F3 makes proposal 003's original T5 clause true at the default batch size.
 
-## F4 — `poll_pychonet_specific`: no `TimeoutError` catch lets a verification timeout escape the background task
+## F4 — `poll_pychonet_specific`: the bare `update()` call lets verification timeouts and max-OPC truncations escape the background task
 
 **Severity:** runtime defect (error-handling escape). Found while reviewing this proposal — not one of the #289 findings. → test-first.
 
@@ -149,18 +149,20 @@ if batch_data is False:
     return {}
 ```
 
-Two defects, same root cause as F2 point 1 — `update()` raises `TimeoutError` on a genuine timeout (`EchonetInstance.py:282-284`) and never returns False:
+Two escape shapes, nothing caught at :931:
 
-1. The `is False` branch (:933-937) is unreachable, so the intended "Targeted poll failed" warning (:936) and its graceful `return {}` never happen.
-2. Nothing catches `TimeoutError` (:931), so it propagates through `poll_pychonet_specific` into `verify()` — the post-set verification task scheduled by `async_set_and_verify` (:956-963, `hass.async_create_task`; the only caller is :958) — and escapes there as an unhandled task exception. A device that doesn't answer the verification poll produces no "Targeted poll failed" log, and the graceful no-op (`return {}` → `if confirmed:` falsy, :959) never runs.
+1. **`TimeoutError`** — `update()` raises on a genuine device timeout (`EchonetInstance.py:282-284`; F2 point 1's root cause: `update()` never returns False), so the `is False` branch (:933-937) is unreachable and the intended "Targeted poll failed" warning (:936) with its graceful `return {}` never happen. The exception propagates through `poll_pychonet_specific` into `verify()` — the post-set verification task scheduled by `async_set_and_verify` (:956-963, `hass.async_create_task`; the only caller is :958) — and escapes there as an unhandled task exception.
+2. **`EchonetMaxOpcError`** — callers pass EPC *lists* (climate's dual-EPC verifications: `[0x80, 0xB0]` at climate.py:415-417, :423-426, :430-432), and a device that rejects the batch size raises `EchonetMaxOpcError(res_opc_count)` from the same bare call (`echonetapiclient.py:395`; class at :755) — a truncated verification escapes the task the same way. The regular poll handles it via MPC (:509-544); the targeted path has no handler at all.
+
+Either way, a device that doesn't answer (or rejects the batch) during post-set verification produces no "Targeted poll failed" log, and the graceful no-op (`return {}` → `if confirmed:` falsy, :959) never runs.
 
 ### Exact fix
 
-Catch `TimeoutError` around the `update()` call (:931) and route it to the handling the dead branch intended — warning + `return {}`, which `verify()` already tolerates via `if confirmed:`. The dead `is False` branch can stay as defensive code with a comment (F2 option A's stance) or go.
+Catch both `TimeoutError` and `EchonetMaxOpcError` around the `update()` call (:931) and route them to the handling the dead branch intended — warning + `return {}`, which `verify()` already tolerates via `if confirmed:`. No batch-size adjustment here: MPC belongs to the regular poll (:509-544); the targeted path just logs and degrades gracefully. The dead `is False` branch can stay as defensive code with a comment (F2 option A's stance) or go.
 
 ### Test impact (test-first)
 
-New guard: stub `update()` to raise `TimeoutError` → assert the "Targeted poll failed" warning fires, the verification task completes without raising, and `self.data`/listeners are untouched. A unit-level stub is enough to pin the catch; a Wire variant (device NAKs the verification poll) is optional.
+Two guards, one per escape shape: stub `update()` to raise `TimeoutError` → assert the "Targeted poll failed" warning fires, the verification task completes without raising, and `self.data`/listeners are untouched; the same guard for `EchonetMaxOpcError`. A unit-level stub is enough to pin the catches; a Wire variant (device NAKs the verification poll) is optional.
 
 ## Landing order
 
