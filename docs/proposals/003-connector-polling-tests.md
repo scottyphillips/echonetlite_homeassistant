@@ -101,8 +101,12 @@ pychonet's own suite, not here.)
 
 ## 3. Design decisions
 
-1. **Wire extension** (from 001): `nak_batches` intersects per-request EPC lists; the
-   existing full-frame NAK path stays for T2-style total failure.
+1. **Wire extension** (from 001): `nak_batches` intersects per-request EPC lists — NAK
+   granularity is per request, whole frame (ECHONET Lite has no partial-frame NAK),
+   reusing the existing nack path's `SETC_SND`/`GET_SNA` response; the global `nack`
+   flag stays for T2-style total failure. Where a test needs a genuine *timeout*
+   rather than a rejection (T4), it uses 001's `drop_batches` hook — a NAK is not
+   silence.
 2. **Time control**: T6/T7 monkeypatch `time.monotonic` rather than sleeping — the suite
    must stay sub-second.
 3. **No real `ECHONETAPIClient`** where a stub suffices: T6 only needs `last_activity`;
