@@ -22,7 +22,14 @@ proposed here:
 
 CI is deliberately static-only (flake8 gate + `compileall`, see `.github/workflows/
 python-app.yml` header): the tests need the real `homeassistant` package and are run
-locally before pushing.
+locally before pushing. That dependency is **structural, not optional**:
+`ECHONETConnector` extends `DataUpdateCoordinator` (`connectors.py:15`),
+`EchonetEntity` extends `CoordinatorEntity` (`base_entity.py:5`), and every
+`custom_components.echonetlite` module imports `homeassistant` at top level — so every
+test that touches the component (including 002's "pure function" batch, whose modules
+import `homeassistant.config_entries` and friends at `__init__.py:11-26`) needs the
+package installed. Proposal 001 *records* this existing de-facto dependency; it does
+not introduce it.
 
 ## 2. Problems
 
@@ -91,6 +98,16 @@ The Sharp file keeps its own parametrised `device` fixture (it binds model-speci
 defaults); it may adopt `helpers.Wire` and the common pieces, but its existing tests must
 pass byte-identically in behaviour.
 
+**Step-0 finding (2026-12-16):** `tests/conftest.py` already exists with one
+requirement this proposal did not anticipate — an autouse fixture calling
+`homeassistant.helpers.frame.async_setup(hass)` per test. Without it, every test
+that reaches HA's deprecated-API reporting (e.g. `fan.py`'s `async_add_devices`)
+dies with `RuntimeError: Frame helper not set up` (`frame.py:185`): bare
+`HomeAssistant(tmp_path)` construction skips the bootstrap that normally sets the
+helper up. Measured: 92 failed / 68 passed without it; **160/160 passed with it**.
+The fixture set above grows from there. (Note: `HomeAssistant.__init__` requires a
+running event loop — `core.py:471` — so the bootstrap fixture must be async.)
+
 ### 3.3 `requirements-dev.txt`
 
 ```
@@ -107,6 +124,21 @@ command so a manifest bump has an obvious follow-up:
 python -c "import json; print([r for r in json.load(open('custom_components/echonetlite/manifest.json'))['requirements'] if r.startswith('pychonet')][0])"
 ```
 
+**Status (2026-12-16):** landed ahead of the rest of this proposal, as part of the
+step-0 test-environment setup (user-directed). The file exists at the repo root and
+the pins are the exact versions the green baseline run used (§5). The remainder of
+001 stays Proposed.
+
+**Considered alternatives (rejected):**
+
+- `pytest-homeassistant-custom-component` (the ecosystem-standard HA custom-component
+  harness): installs the same real `homeassistant` package underneath, so the footprint
+  does not shrink; its opinionated fixtures would also conflict with the existing
+  wire-exact approach (real pychonet encoder/decoder, real `EntityPlatform`).
+- Restructuring production code to move pure helpers into an HA-free module: would drop
+  the package dependency for 002-style tests, but is a far larger change than the tests
+  themselves and pollutes the shipped component for testing convenience.
+
 ### 3.4 `pytest.ini` (or `[tool.pytest.ini_options]` in a new minimal `pyproject.toml`)
 
 ```ini
@@ -121,6 +153,11 @@ already uses. **Decision point:** adding `pytest.ini` is the smaller change; a
 `pyproject.toml` also gives the repo a home for future tool config. Recommendation:
 `pytest.ini` for now.
 
+**Step-0 evidence (2026-12-16):** pytest-asyncio 1.5.0 emits
+`PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope"
+is unset` on every run — the ini should also pin
+`asyncio_default_fixture_loop_scope = function` alongside `asyncio_mode`/`testpaths`.
+
 ## 4. Non-goals
 
 - No CI change — static-only remains the maintainer's decision.
@@ -130,6 +167,13 @@ already uses. **Decision point:** adding `pytest.ini` is the smaller change; a
 
 ## 5. Validation checklist
 
+- [x] **Step 0 (baseline) — completed 2026-12-16:** venv created per §3.3
+      (Python 3.14.10; `homeassistant` 2026.12.2 resolves cleanly on 3.14 — no
+      3.13 fallback needed), existing Sharp suite run from the repo root.
+      Without the frame-bootstrap conftest (§3.2 finding): 92 failed / 68 passed.
+      With it: **160 passed** in 86 s — the suite exercises real `asyncio.timeout`
+      paths (10 s/15 s/45 s), so a green run takes ~1.5 min, not seconds.
+      Baseline is green and reproducible via `requirements-dev.txt`.
 - [ ] `python -m pytest tests -v` from the repo root: Sharp suite passes unchanged
       (same count as before extraction).
 - [ ] `tests/helpers.py` Wire default behaviour identical (diff the class body).

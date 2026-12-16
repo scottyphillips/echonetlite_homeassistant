@@ -17,7 +17,7 @@ Proposal IDs are stable and never reused. Status values:
 
 | ID | Title | Status | Created | Notes |
 |---|---|---|---|---|
-| [001](001-test-foundation.md) | Test foundation: shared fixtures and runner | Proposed | 2026-12-16 | Prerequisite for 002/003. Generalises the Sharp suite's Wire loopback into `tests/conftest.py`. |
+| [001](001-test-foundation.md) | Test foundation: shared fixtures and runner | Proposed | 2026-12-16 | Prerequisite for 002/003. Step-0 baseline done: suite green (160/160) with frame-bootstrap conftest + `requirements-dev.txt`; fixture extraction and `pytest.ini` still Proposed. |
 | [002](002-pure-function-tests.md) | Pure-function test batch | Proposed | 2026-12-16 | Five independently approvable items; no Home Assistant instance needed. |
 | [003](003-connector-polling-tests.md) | Connector polling test suite | Proposed | 2026-12-16 | Batch timeouts, MPC backoff, STATMAP reconciliation, push merging. Depends on 001. |
 | [004](004-review-findings-regressions-and-fixes.md) | Review findings: regressions and fixes | Proposed | 2026-12-16 | Two defects found in the December 2026 review, each with a test that fails first. |

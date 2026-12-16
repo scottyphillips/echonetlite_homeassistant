@@ -1,0 +1,14 @@
+# Dev/test dependencies for the echonetlite integration (proposal 001 §3.3).
+# Install:  python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+# Run:      .venv/bin/python -m pytest tests -v        (from the repo root)
+#
+# Verified 2026-12-16: homeassistant 2026.12.2, pytest 9.2.0,
+# pytest-asyncio 1.5.0, pychonet 2.8.2 on Python 3.14.10 — 160/160 tests pass.
+#
+# The pychonet pin mirrors custom_components/echonetlite/manifest.json;
+# after bumping the manifest, re-derive it with:
+#   python -c "import json; print([r for r in json.load(open('custom_components/echonetlite/manifest.json'))['requirements'] if r.startswith('pychonet')][0])"
+homeassistant
+pytest
+pytest-asyncio
+pychonet==2.8.2
