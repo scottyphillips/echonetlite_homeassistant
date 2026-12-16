@@ -1,7 +1,8 @@
 # Proposal 006: Number platform hardening and regressions
 
-> **Status:** Approved — reviewed in maintainer chat 2026-12-16; fix shape A
-> (shared pure predicate) chosen for F1. F4 deferred (not approved).
+> **Status:** Implemented — merged via PR #286 (`4eb9f49`, 2026-12-16).
+> Originally Approved in maintainer chat 2026-12-16 (fix shape A, shared pure
+> predicate); F4 deferred (not approved).
 > **Revised:** 2026-12-16 rev 2 — scope extended after external review: F1
 > instances found in `connectors.py` and `switch.py`; severity raised (see F1).
 > The original approval covered shape A for F1 in number/select; the rev-2
