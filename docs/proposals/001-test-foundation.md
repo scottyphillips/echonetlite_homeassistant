@@ -118,13 +118,15 @@ byte-identical):
   (line 101), so "reject only the matching request" cannot be a pure reuse of that
   path. The global `nack` flag stays for 003's T2-style total failure.
   Caveat found while testing (2026-12-16, `tests/test_make_connector.py`): pychonet's
-  receiver never counts failures for map EPCs (0x9E/0x9F/0xF0/0xF1) or
-  UID/manufacturer/product-code EPCs (`echonetapiclient.py:149-164`), so a whole-frame
-  NAK on a batch *mixing* those with data EPCs can land under the OPC count and be
-  treated as **success**, serving cached values (verified: a NAK on `[0x8C, 0xF1]`
-  leaves failure=1 of 2 → `is_success=True`). A `nak_batches` entry only produces a
-  true batch failure when every EPC in the matching batch is a data EPC. 003's T1 must
-  pick its batch accordingly.
+  receiver never counts failures for the map EPCs (`ENL_SETMAP`/`GETMAP`/`STATMAP` =
+  0x9E/0x9F/0x9D) or the identity EPCs (`ENL_UID`/`MANUFACTURER`/`PRODUCT_CODE` =
+  0x83/0x8A/0x8C) (`echonetapiclient.py:149-164`), so a whole-frame NAK on a batch
+  *mixing* those with data EPCs can land under the OPC count and be treated as
+  **success**, serving cached values (verified: a NAK on `[0x8C, 0xF1]` — the
+  product-code EPC never counts — leaves failure=1 of 2 → `is_success=True`). A
+  `nak_batches` entry only produces a true batch failure when every EPC in the
+  matching batch is a data EPC. 003's T1 and T2 must pick their batches
+  accordingly.
 - **`drop_batches`** — matching requests get **no reply at all**. This is the only way
   the loopback can produce a genuine pychonet timeout; a NAK is a rejection and
   behaves differently downstream. Until now timeouts were only simulated by mocking
@@ -280,7 +282,7 @@ for future tool config. Recommendation: `pytest.ini` for now.
       through `poll_pychonet` (drop with `message_timeout=3`). Verified red-then-green:
       all six failed with `KeyError: 'echonetlite'` (connectors.py:237) before the
       conftest fix, pass after (`6 passed`). One test needed a redesign en route: a NAK
-      on `[0x8C, 0xF1]` is *not* a batch failure (map-EPC caveat, §3.1), so the NAK
+      on `[0x8C, 0xF1]` is *not* a batch failure (identity-EPC caveat, §3.1), so the NAK
       batch is `[0xF2, 0xF3]` — pure data EPCs.
 - [x] `tests/helpers.py`: default (Sharp-profile) Wire behaviour identical —
       proven by the Sharp suite passing all 160 tests untouched by the move.
@@ -298,4 +300,8 @@ for future tool config. Recommendation: `pytest.ini` for now.
       `.github/workflows/python-app.yml:41`), and the new/changed files are also clean
       under the advisory `--max-line-length=127` pass.
 - [x] New files import cleanly with no HA instance side effects at collection
-      time (collection runs in ~0.04 s).
+      time. Collection figure corrected (Claude review, 2026-12-16): the rev. 3
+      claim of "~0.04 s" quoted pytest's internal collection timer (measured
+      0.02-0.03 s here), which reads as if it were the whole run — a full
+      `--collect-only` wall-clock run is ~0.7-0.9 s on this machine (Claude
+      measured ~0.6 s), interpreter start and imports included.

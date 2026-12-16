@@ -30,7 +30,8 @@ Three batches; Wire NAKs only the middle one.
 - The timed-out batch is logged as skipped (`:829-833`).
 - **Batch selection constraint (found 2026-12-16 while implementing 001 rev. 3):** the
   NAKed batch must contain only *data* EPCs. pychonet's receiver never counts failures
-  for map EPCs (0x9E/0x9F/0xF0/0xF1) or UID/manufacturer/product-code EPCs
+  for the map EPCs (`ENL_SETMAP`/`GETMAP`/`STATMAP` = 0x9E/0x9F/0x9D) or the identity
+  EPCs (`ENL_UID`/`MANUFACTURER`/`PRODUCT_CODE` = 0x83/0x8A/0x8C)
   (`echonetapiclient.py:149-164`), so a NAK on a mixed batch can land under the OPC
   count and be treated as success, serving cached values (verified: NAK on
   `[0x8C, 0xF1]` → failure=1 of 2 → `is_success=True`). For the Sharp profile,
@@ -41,6 +42,13 @@ Three batches; Wire NAKs only the middle one.
 Wire NAKs everything. Assert the raise, and that the comparison at `:855` uses the
 *actually polled* batch list — i.e. repeat with `include_ntf=True` and with
 `batches_override` so the prune/override paths are covered by the same assertion.
+
+**Same data-EPC constraint as T1 (verified by Claude, 2026-12-16):** every batch in
+the all-NAK run must contain only data EPCs. Rejecting everything with batches
+`[0x80]`, `[0x8C]`, `[0xF2]` returned an **empty result without raising** — 0x8C
+(`ENL_PRODUCT_CODE`) never counts a failure, so that batch "succeeds" and no batch
+lands in `timed_out_batches`. A T2 written with 0x8C (or any map/identity EPC) in a
+batch would fail.
 
 ### T3 — Queue-busy (`None`) is a cache-serve, not an error (`:811-819`)
 

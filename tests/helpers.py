@@ -113,10 +113,11 @@ class Wire:
         # (a simplification: mixed GET_SNA replies are protocol-legal, but
         # whole-frame NAKs map 1:1 to polling batches — proposal 001 §3.1).
         # Caveat found while testing (2026-12-16): pychonet's receiver never
-        # counts failures for map EPCs (0x9E/0x9F/0xF0/0xF1) or
-        # UID/manufacturer/product-code EPCs, so a NAK on a batch mixing
-        # those with data EPCs can land under the OPC count and be treated
-        # as success with cached values. A NAK is only a true batch failure
+        # counts failures for the map EPCs (ENL_SETMAP/GETMAP/STATMAP =
+        # 0x9E/0x9F/0x9D) or the identity EPCs (ENL_UID/MANUFACTURER/
+        # PRODUCT_CODE = 0x83/0x8A/0x8C), so a NAK on a batch mixing those
+        # with data EPCs can land under the OPC count and be treated as
+        # success with cached values. A NAK is only a true batch failure
         # when every EPC in the batch is a data EPC.
         nak = (
             self.nack

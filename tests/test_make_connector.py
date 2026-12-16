@@ -48,7 +48,7 @@ async def test_make_connector_non_sharp_profile_starts_and_polls(make_connector,
     )
     await c.startup()
     data = await c.poll_pychonet(batches_override=[[0x80, 0xB1]])
-    assert data
+    assert {0x80, 0xB1} <= set(data)
 
 
 @pytest.mark.asyncio
@@ -75,10 +75,11 @@ async def test_poll_pychonet_serves_the_rest_when_one_batch_is_nakd(
     the other batches still return data, no raise.
 
     The NAKed batch must contain only data EPCs: pychonet's receiver never
-    counts failures for map EPCs (0x9E/0x9F/0xF0/0xF1) or UID/manufacturer/
-    product-code EPCs, so a NAK mixing those with data EPCs lands under the
+    counts failures for the map EPCs (0x9E/0x9F/0x9D) or the identity EPCs
+    (0x83/0x8A/0x8C), so a NAK mixing those with data EPCs lands under the
     OPC count and is treated as a *success* serving cached values
-    (verified empirically: a NAK on [0x8C, 0xF1] leaves failure=1 of 2).
+    (verified empirically: a NAK on [0x8C, 0xF1] — 0x8C is the product
+    code, never counted — leaves failure=1 of 2).
     0xF2/0xF3 are class data EPCs, so both count and the batch fails."""
     c = make_connector()
     await c.startup()
