@@ -201,9 +201,8 @@ async def enumerate_instances(
                     # every device at this host. Skip unencodable objects with
                     # a warning instead. Note EOJX_GROUP maps to the group
                     # *name string* — class membership lives in EOJX_CLASS.
-                    if (
-                        eojgc not in EOJX_GROUP
-                        or eojcc not in EOJX_CLASS.get(eojgc, {})
+                    if eojgc not in EOJX_GROUP or eojcc not in EOJX_CLASS.get(
+                        eojgc, {}
                     ):
                         _LOGGER.warning(
                             f"{host} - Skipping instance {eojgc}-{eojcc}-{instance}: "

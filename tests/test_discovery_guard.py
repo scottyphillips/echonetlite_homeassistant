@@ -81,9 +81,7 @@ def _seed_state(api, instances):
     }
 
 
-@pytest.mark.parametrize(
-    "wire", [MapProfile()], indirect=True, ids=["map-profile"]
-)
+@pytest.mark.parametrize("wire", [MapProfile()], indirect=True, ids=["map-profile"])
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "unknown_eoc",
@@ -113,9 +111,7 @@ async def test_mixed_host_returns_supported_and_warns(
     assert f"Skipping instance {gc}-{cc}-1" in caplog.text
 
 
-@pytest.mark.parametrize(
-    "wire", [MapProfile()], indirect=True, ids=["map-profile"]
-)
+@pytest.mark.parametrize("wire", [MapProfile()], indirect=True, ids=["map-profile"])
 @pytest.mark.asyncio
 async def test_all_unsupported_host_raises_errorconnect(
     fake_hass, wire, discovery_env, caplog
@@ -137,9 +133,7 @@ async def test_all_unsupported_host_raises_errorconnect(
     assert "255-53-1" in message  # the skipped EOC, decimal, as logged
 
 
-@pytest.mark.parametrize(
-    "wire", [MapProfile()], indirect=True, ids=["map-profile"]
-)
+@pytest.mark.parametrize("wire", [MapProfile()], indirect=True, ids=["map-profile"])
 @pytest.mark.asyncio
 async def test_empty_host_still_returns_empty_list(fake_hass, wire, discovery_env):
     """Preservation guard for the new raise: a host that discovers nothing
