@@ -1,12 +1,15 @@
 # Proposal 004: Review findings — regressions and fixes
 
-> **Status:** Proposed (rev. 3 — revised 2026-12-16 per Claude's second brief:
-> F2 blast radius extended to re-discovery, F2-first work order recorded. Rev. 2
-> had already applied the first brief: F2 redesigned around `enumerate_instances`,
-> F1 reclassified as latent hardening.
-> **Not approved, no code yet. Implementation lands as a PR, merged only after
-> review approval.** F2 is implemented before F1 — it is the finding that can
-> hurt users.)
+> **Status:** Approved (rev. 5 — 2026-12-16. Rev. 5: Claude's PR #288 review
+> found one F1 regression — `hosts_touched` was only filled in Pass 1, so a
+> setup that *failed* in discovery leaked the host (master's closure read the
+> already-assigned `host`). Addendum + guarding test applied; everything else
+> cleared to merge. Rev. 4: approved with two changes (all-unsupported host,
+> corrected recovery claim). Rev. 3 recorded the second review brief, rev. 2
+> the first.)
+> **Implementation order: F2 first, then F1, test-first, on a branch, PR left
+> open — merged only after approval.** F2 precedes F1 because it is the finding
+> that can hurt users.
 > **Created:** 2026-12-16 · **Source:** December 2026 cross-project codebase review
 > **Baseline:** master `0543571` (after the PR #287 merge) — full suite there:
 > **196 collected, 195 passed, 1 skipped**. Every claim below was re-run against
@@ -101,6 +104,23 @@ Then update the loop-body references to `host` at `:300, 314, 325, 335, 351, 367
 unchanged — a one-element set, same unregister call — while multi-host entries now
 clean up completely.
 
+**Rev. 5 addendum (PR #288 review, Claude):** the design above as originally
+specified regresses failed setups — `hosts_touched` is only filled in Pass 1,
+so a setup that fails *before* it (discovery offline/timeout, or F2's new
+"no supported devices" `ErrorConnect`) leaves the host in pychonet's state
+forever, while master's closure read the already-assigned `host` and
+unregistered even on failure. Verified empirically: failed discovery + unload
+callbacks → master leaves no host, PR #288 as submitted leaves the host,
+PR #288 + addendum leaves no host. Third edit:
+
+```python
+# inside the pref guard, before register_multicast(host)
+hosts_touched.add(host)
+```
+
+It also covers the pre-loop budget raise, and stays inert when the pref guard
+skips discovery (Pass 1 then fills the set from stored data).
+
 ### Guarding tests (both fail before the fix)
 
 `tests/test_unload_closure.py` — drive `async_setup_entry` with a monkeypatched
@@ -119,6 +139,11 @@ clean up completely.
    instances on two hosts, sets the pref, and asserts: `enumerate_instances` was
    never called, Pass 1 still ran, and after unload **both** hosts are unregistered.
    Before the fix only the last host is unregistered — the test fails.
+
+3. **Failed discovery (rev. 5).** Stub `enumerate_instances` to raise
+   `ErrorConnect`, seed partial `_state`, expect `ConfigEntryNotReady` from
+   setup, run the unload callbacks, and assert the host is gone from `_state`.
+   Without the rev. 5 addendum the host is left behind — the test fails.
 
 ## F2 — Unknown device classes abort enumeration for the whole host
 
@@ -152,7 +177,14 @@ catches only `ErrorConnect`, `TimeoutError`/`asyncio.TimeoutError` and
 caught**, so it propagates out of `async_setup_entry` and the entry fails to
 load. Consequence: a device firmware update that adds one object with an EOC
 pychonet doesn't know breaks a *previously working* install at the next HA
-start or reload — the user cannot recover without editing entry data by hand.
+start or reload. There is a recovery path, though — the rev. 3 wording
+("cannot recover without editing entry data by hand") **overstated it**
+(Claude's review, 2026-12-16; verified in code the same day): turning off
+"Enable newly added entities" sets `pref_disable_new_entities`, the `:220`
+guard then skips discovery entirely, and Pass 1 iterates the *stored*
+`entry.data["instances"]` (`:278, 284`) — so the entry loads from stored data
+without ever touching the unknown object. The fix below still matters: it
+removes the failure and the manual workaround both.
 The `base_entity.py:41` change is **dropped**:
 with enumeration guarding upstream, `device_info` is no longer reachable with an
 unknown EOC through the normal flow, so the property needs no change.
@@ -168,8 +200,28 @@ if eojgc not in EOJX_GROUP or eojcc not in EOJX_CLASS.get(eojgc, {}):
         f"{host} - Skipping instance {eojgc}-{eojcc}-{instance}: "
         "EOC not in pychonet's ECHONET Lite tables"
     )
+    skipped.append((eojgc, eojcc, instance))
     continue
 ```
+
+**All-unsupported host** (Claude's review, 2026-12-16): if the loop finishes
+with `instance_list` empty and something was skipped, raising a bare empty
+list would let the config flow create an entry with no devices and no
+explanation. Instead, after the loop:
+
+```python
+if not instance_list and skipped:
+    codes = ", ".join(f"{gc}-{cc}-{ci}" for gc, cc, ci in skipped)
+    raise ErrorConnect(
+        f"no_supported_devices: every discovered instance at {host} has an "
+        f"EOC unknown to pychonet ({codes})"
+    )
+```
+
+`ErrorConnect` already slots into every caller: setup catches it at
+`__init__.py:245-248` (`ConfigEntryNotReady` with the message), the config
+flow shows it at `config_flow.py:376-377` (`errors["base"]`), and the IP-change
+path logs it (`:266-271`).
 
 Import `EOJX_GROUP`/`EOJX_CLASS` from `pychonet.lib.eojx`. Table shapes verified
 at `0543571`: 8 groups; `0x01` known with `0x35` inside it; `0xFF` unknown in
@@ -192,6 +244,14 @@ One supported and one unsupported object **at the same host**:
   codes is logged.
 - Before the fix the `ValueError` escapes and the supported instance is lost
   too — the tests fail on the assert (or error).
+- **All-unsupported host** (rev. 4): a host whose discovered instances are
+  *all* unknown raises `ErrorConnect` whose message says no supported devices
+  and names the skipped EOCs — no silent empty entry. Before the fix the
+  `ValueError` escapes instead, so the test fails.
+
+Deferred (optional, non-blocking per the PR #288 review): the config flow
+shows the "no supported devices" text as a raw string with decimal EOC
+codes; a translation key and hex codes would be friendlier — a later change.
 
 ## Blocked-on-merge: PR #281 test gaps
 
@@ -199,21 +259,26 @@ PR #281 (Rinnai gas meter usage spikes) adds `RinnaiGasSensor`/`RinnaiGasReading
 Recorder backfill path (`_async_get_recorded_liters`, the only externally-coupled
 branch) and the 5 m³ reset boundary (5000 accepted / 5001 skipped) have no tests yet.
 These become part of this proposal's scope **only if and when that PR merges** — tracked
-here so the gap is not forgotten. (Still unmerged as of 2026-12-16; no `gh` CLI
-available to query the API — carried over from the earlier readiness check.)
+here so the gap is not forgotten. (Still unmerged as of 2026-12-16 — verified
+`OPEN` via `gh pr view 281`.)
 
 ## Validation checklist
 
-All boxes open — nothing here is approved or implemented yet (per the review brief,
-2026-12-16).
+Status at rev. 5 — every box re-run on 2026-12-16 on branch `fix/004-unknown-eoc-guard`
+(PR #288):
 
-- [ ] F1 test 1 (two hosts, default prefs) fails on master before the fix, passes after.
-- [ ] F1 test 2 (`pref_disable_new_entities=True`) fails before the fix, passes after;
-      asserts discovery was skipped, Pass 1 ran, and both hosts unregistered.
-- [ ] F2 tests (unknown class `0x01/0xFF`, unknown group `0xFF/0xFF`; supported
-      object survives at the same host; warning names the skipped codes) fail before
-      the fix, pass after.
-- [ ] `base_entity.py` untouched (verify by diff).
-- [ ] Full suite green from the repo root; baseline at `0543571` is 196 collected /
-      195 passed / 1 skipped; Sharp file untouched.
-- [ ] `black --check .` and flake8 gate (`E9,F63,F7,F82`) clean.
+- [x] F1 test 1 (two hosts, default prefs) failed before the fix (first host
+      remains after unload), passes after.
+- [x] F1 test 2 (`pref_disable_new_entities=True`) failed before the fix, passes
+      after; asserts discovery was skipped, Pass 1 ran, and both hosts unregistered.
+- [x] F1 test 3 (rev. 5, failed-discovery leak) failed without the addendum
+      (`HOST_A` left in `_state` after a failed discovery), passes with it.
+- [x] F2 tests (unknown class `0x01/0xFF`, unknown group `0xFF/0xFF`; supported
+      object survives at the same host; warning names the skipped codes) failed
+      before the fix (encoder `ValueError: 0xff ...`), pass after. The empty-host
+      preservation test passes before and after by design.
+- [x] `base_entity.py` untouched (verify by diff).
+- [x] Full suite green from the repo root: 202 passed / 1 skipped (baseline at
+      `0543571`: 196 collected / 195 passed / 1 skipped; +7 new tests). Sharp
+      file untouched (160 passed standalone).
+- [x] `black --check .` and flake8 gate (`E9,F63,F7,F82`) clean.

@@ -28,6 +28,7 @@ from pychonet.lib.const import (
     ENL_STATMAP,
     GET,
 )
+from pychonet.lib.eojx import EOJX_CLASS, EOJX_GROUP
 from pychonet.lib.epc_functions import _null_padded_optional_string
 
 # from aioudp import UDPServer
@@ -109,6 +110,7 @@ async def enumerate_instances(
         server._server.register_multicast_from_host(host)
 
         instance_list = []
+        skipped_instances = []
         _LOGGER.debug("Beginning ECHONETLite node discovery")
         await server.discover(host)
 
@@ -192,6 +194,23 @@ async def enumerate_instances(
                 for instance in list(state["instances"][eojgc][eojcc].keys()):
                     _LOGGER.debug(f"ECHONETLite Instance is {instance}")
 
+                    # Proposal 004 F2: pychonet's encoder (buildEchonetMsg,
+                    # pychonet/lib/functions.py) raises ValueError for an EOC
+                    # outside its tables *before any frame is sent*, so
+                    # getAllPropertyMaps below would abort the enumeration for
+                    # every device at this host. Skip unencodable objects with
+                    # a warning instead. Note EOJX_GROUP maps to the group
+                    # *name string* — class membership lives in EOJX_CLASS.
+                    if eojgc not in EOJX_GROUP or eojcc not in EOJX_CLASS.get(
+                        eojgc, {}
+                    ):
+                        _LOGGER.warning(
+                            f"{host} - Skipping instance {eojgc}-{eojcc}-{instance}: "
+                            "EOC not in pychonet's ECHONET Lite tables"
+                        )
+                        skipped_instances.append((eojgc, eojcc, instance))
+                        continue
+
                     cnt = 0
                     while (
                         await server.getAllPropertyMaps(host, eojgc, eojcc, instance)
@@ -247,6 +266,18 @@ async def enumerate_instances(
                             "host_product_code": host_product_code,
                         }
                     )
+
+        # Proposal 004 F2: an all-unknown host must not yield a silent empty
+        # list — the config flow would create an entry with no devices and no
+        # explanation. ErrorConnect names the skipped EOCs and slots into the
+        # existing callers (setup ConfigEntryNotReady, flow errors["base"],
+        # IP-change logging).
+        if not instance_list and skipped_instances:
+            codes = ", ".join(f"{gc}-{cc}-{ci}" for gc, cc, ci in skipped_instances)
+            raise ErrorConnect(
+                f"no supported devices: every discovered instance at {host} "
+                f"has an EOC unknown to pychonet ({codes})"
+            )
 
         return instance_list
     finally:
