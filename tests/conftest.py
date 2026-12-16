@@ -18,6 +18,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import frame
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "live: opt-in tests that talk to real ECHONET hardware "
+        "(requires ECHONETLIVE_HOST; skipped when unset)",
+    )
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def _frame_helper_setup(tmp_path):
     # HomeAssistant.__init__ needs a running loop (core.py:471), so this
