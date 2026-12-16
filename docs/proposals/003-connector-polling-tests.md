@@ -37,10 +37,17 @@ Wire NAKs everything. Assert the raise, and that the comparison at `:855` uses t
 
 ### T3 — Queue-busy (`None`) is a cache-serve, not an error (`:811-819`)
 
-Wire returns `None` for one batch (simulating pychonet's `_waiting` busy path). The batch
-is skipped silently; other data still returned; no raise.
+Stub the polled `update()` to return `None` for one batch (simulating pychonet's
+`_waiting` busy path). Wire cannot do this: the busy gate is client-side —
+`echonetMessage` returns `None` when `api._waiting[host] > 0`, *before* anything is
+sent (`pychonet/echonetapiclient.py:336-348`) — so the loopback never sees the
+request. The batch is skipped silently; other data still returned; no raise.
 
 ### T4 — Singleton EPC retry and keying (`:864-908`)
+
+The attempt-1 timeout is produced by 001's Wire `drop_batches` hook; set
+`api.configure(message_timeout=3)` before any drop so each dropped request costs
+~0.3 s instead of pychonet's default ~20 s (measured 2026-12-16) — see decision 2.
 
 - Singleton times out on attempt 1, succeeds on attempt 2 → value stored under its EPC
   key (the explicit `update_data[epc] = singleton_data` at `:908` — single-EPC `update()`
@@ -101,14 +108,20 @@ pychonet's own suite, not here.)
 
 ## 3. Design decisions
 
-1. **Wire extension** (from 001): `nak_batches` intersects per-request EPC lists — NAK
-   granularity is per request, whole frame (ECHONET Lite has no partial-frame NAK),
-   reusing the existing nack path's `SETC_SND`/`GET_SNA` response; the global `nack`
-   flag stays for T2-style total failure. Where a test needs a genuine *timeout*
-   rather than a rejection (T4), it uses 001's `drop_batches` hook — a NAK is not
+1. **Wire extension** (from 001): `nak_batches` intersects per-request EPC lists and
+   NAKs the whole frame — a simplification, not a protocol constraint (mixed GET_SNA
+   replies are legal and accepted by pychonet, verified 2026-12-16), but whole-frame
+   maps 1:1 to batches. Reuses the existing nack path's `SETC_SND`/`GET_SNA`
+   response; the global `nack` flag stays for T2-style total failure. Where a test
+   needs a genuine *timeout* rather than a rejection (T4), it uses 001's
+   `drop_batches` hook with a lowered `message_timeout` (decision 2) — a NAK is not
    silence.
 2. **Time control**: T6/T7 monkeypatch `time.monotonic` rather than sleeping — the suite
-   must stay sub-second.
+   must stay sub-second. Any test that drops requests via Wire `drop_batches` must
+   first `api.configure(message_timeout=3)`: pychonet waits `message_timeout` 0.1 s
+   ticks per dropped request, and the default (`MESSAGE_TIMEOUT = 200`) burns ~20 s —
+   measured 2026-12-16 at 20.0 s default vs 0.3 s with timeout 3 — which alone would
+   blow the §5 runtime budget.
 3. **No real `ECHONETAPIClient`** where a stub suffices: T6 only needs `last_activity`;
    T5 needs `async_update_entry` on a `SimpleNamespace` config entry (as the Sharp
    fixture already does).

@@ -103,16 +103,23 @@ byte-identical):
 
 - **`nak_batches`** — a request whose EPC list intersects an entry is NAK'd **as a
   whole frame** (`SETC_SND`/`GET_SNA`, reusing the existing nack path, lines 104-108).
-  ECHONET Lite ESV applies to the whole message — there is no partial-frame NAK — so
-  the granularity must be per request, which is exactly how 003's batches map to
-  frames. Note this is new matching logic: the existing `nack` flag is all-or-nothing
-  and its GET response blanks every value in the frame (line 101), so "reject only
-  the matching request" cannot be a pure reuse of that path. The global `nack` flag
-  stays for 003's T2-style total failure.
+  This is a deliberate simplification, not a protocol constraint: a GET_SNA reply may
+  legally mix values and empty results for different EPCs, and pychonet accepts a
+  mixed reply (verified 2026-12-16 — a 2-EPC GET answered with a value for one EPC
+  and an empty result for the other succeeds and decodes the non-empty one). Whole-
+  frame NAKs are chosen because they map 1:1 to 003's batches, so the helper never
+  needs mixed-reply construction. The hook is still new matching logic: the existing
+  `nack` flag is all-or-nothing and its GET response blanks every value in the frame
+  (line 101), so "reject only the matching request" cannot be a pure reuse of that
+  path. The global `nack` flag stays for 003's T2-style total failure.
 - **`drop_batches`** — matching requests get **no reply at all**. This is the only way
-  the loopback can produce a real pychonet `TimeoutError`; a NAK is a rejection and
+  the loopback can produce a genuine pychonet timeout; a NAK is a rejection and
   behaves differently downstream. Until now timeouts were only simulated by mocking
   `getMessage`/`setMessage` (lines 227, 299, 348), which bypasses the Wire entirely.
+  Consumer caveat: pychonet waits `message_timeout` 0.1 s ticks per dropped request —
+  the default `MESSAGE_TIMEOUT = 200` burns ~20 s (measured 2026-12-16: 20.0 s at the
+  default, 0.3 s with `api.configure(message_timeout=3)`) — so any test using this
+  hook must lower the timeout to stay inside its runtime budget.
 
 `test_sharp_fps42y.py` imports `Wire`/`SHARP_AIR_CLEANER` from there; its assertions
 stay untouched.
@@ -148,7 +155,9 @@ never stopped.
 
 The Sharp file keeps its own parametrised `device` fixture (it binds model-specific
 defaults); it may adopt `helpers.Wire` and the common pieces, but its existing tests must
-pass byte-identically in behaviour.
+pass byte-identically in behaviour. To keep the one-HA-instance-per-test property true
+suite-wide, its own `HomeAssistant(...)` construction (`test_sharp_fps42y.py:126`) is
+replaced by the shared `fake_hass` fixture rather than exempted from the §5 checklist.
 
 **Step-0 finding (2026-12-16):** `tests/conftest.py` already exists with one
 requirement this proposal did not anticipate — an autouse fixture calling
@@ -206,10 +215,14 @@ asyncio_default_fixture_loop_scope = function
 
 `pythonpath = .` (pytest ≥ 7) is what actually fixes the P3 footgun: `testpaths`
 only selects which files to collect, while importing `custom_components.echonetlite`
-needs the repo root on `sys.path`. Verified 2026-12-16: a pytest run from a foreign
-CWD fails at import with no such setting; with `pythonpath` it collects all 160
-Sharp tests from `/tmp`. `testpaths` still removes the bare-`pytest`-from-the-wrong-
-directory surprise, `asyncio_mode = strict` matches the explicit
+needs the repo root on `sys.path`. Verified 2026-12-16 with the proposed ini in
+place: bare `pytest` from a **subdirectory** of the repo (e.g. `tests/`) collects
+the full suite (188 tests) — pytest locates the ini by walking up from the CWD and
+resolves `pythonpath` relative to the rootdir; a run from an unrelated CWD
+(`/tmp`) finds neither the ini nor the tests and collects none; a run from a foreign
+CWD *with an explicit target path* still collects everything, because rootdir (and
+therefore the ini) is inferred from the target. Without `pythonpath`, the subdirectory
+run fails at import. `asyncio_mode = strict` matches the explicit
 `@pytest.mark.asyncio` markers the suite already uses, and
 `asyncio_default_fixture_loop_scope = function` silences the pytest-asyncio 1.5.0
 `PytestDeprecationWarning` observed in the step-0 run. **Decision point:** adding
@@ -240,9 +253,11 @@ for future tool config. Recommendation: `pytest.ini` for now.
 - [ ] Revised Wire demonstrably supports the 003 scenarios: per-request batch NAK
       (003 T1) and a dropped batch that raises a real timeout through the loopback
       rather than via a `getMessage` mock.
-- [ ] `pytest.ini` with `pythonpath = .`: bare `pytest` collects the suite from a
-      directory other than the repo root.
-- [ ] conftest frame fixture shares one `fake_hass` per test and stops it (no
-      lingering HA instances).
+- [ ] `pytest.ini` with `pythonpath = .`: bare `pytest` collects the full suite
+      (188 tests) from a **subdirectory** of the repo root (e.g. `tests/`) —
+      not from an unrelated CWD, which never finds the ini.
+- [ ] One `fake_hass` per test suite-wide: the Sharp `device` fixture uses the
+      shared fixture instead of constructing its own `HomeAssistant`, and the
+      frame fixture stops it (no lingering HA instances).
 - [ ] `black --check .` clean.
 - [ ] New files import cleanly with no HA instance side effects at collection time.
