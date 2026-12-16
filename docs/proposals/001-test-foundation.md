@@ -1,6 +1,6 @@
 # Proposal 001: Test foundation — shared fixtures and runner
 
-> **Status:** Implemented (2026-12-16, rev. 2 — approved after two review rounds; implemented on master: `tests/helpers.py`, shared conftest fixtures, `pytest.ini`, `tests/test_helpers.py`; full suite 190 green, Sharp file's 160 unchanged after the Wire extraction)
+> **Status:** Implemented (2026-12-16, rev. 3 — approved after two review rounds; implemented on branch `fix/001-connector-factory`: `tests/helpers.py`, shared conftest fixtures, `pytest.ini`, `tests/test_helpers.py`, `tests/test_make_connector.py`. Rev. 2's "Implemented" claim was premature — review (Claude, 2026-12-16) found four defects in `make_connector`, all fixed here with tests that fail before the fix and pass after. Full suite at rev. 3: **196 collected, 195 passed, 1 skipped** — see §5 for the corrected figure and the rev. 2 miscount)
 > **Created:** 2026-12-16 · **Source:** December 2026 codebase review session
 > **Related:** [002](002-pure-function-tests.md), [003](003-connector-polling-tests.md) depend on this foundation.
 
@@ -95,8 +95,13 @@ class Wire:
         self.drop_batches = []  # NEW: EPC lists for which no reply is sent at all
 ```
 
-`make_connector` (§3.2) selects the profile, so a 003 test can build a non-Sharp
-connector without touching production code or the helper.
+Profile selection lives **solely on the `wire` fixture** — a 003 test builds a non-Sharp
+connector with `@pytest.mark.parametrize("wire", [profile], indirect=True)` plus matching
+`make_connector(eojgc=..., eojcc=..., ...)` overrides. Rev. 2 gave `make_connector` a
+`profile=` kwarg; review found it was silently ignored (the kwarg just flowed into the
+instance-data dict while the Wire stayed Sharp — no test exercised it). Rev. 3 rejects
+unknown kwargs with a `TypeError` that names the `wire`-fixture route, so the trap is
+structurally gone and there is exactly one path to a Wire.
 
 Two hooks 003 needs beyond today's flags (both default empty, so Sharp behaviour is
 byte-identical):
@@ -112,6 +117,14 @@ byte-identical):
   `nack` flag is all-or-nothing and its GET response blanks every value in the frame
   (line 101), so "reject only the matching request" cannot be a pure reuse of that
   path. The global `nack` flag stays for 003's T2-style total failure.
+  Caveat found while testing (2026-12-16, `tests/test_make_connector.py`): pychonet's
+  receiver never counts failures for map EPCs (0x9E/0x9F/0xF0/0xF1) or
+  UID/manufacturer/product-code EPCs (`echonetapiclient.py:149-164`), so a whole-frame
+  NAK on a batch *mixing* those with data EPCs can land under the OPC count and be
+  treated as **success**, serving cached values (verified: a NAK on `[0x8C, 0xF1]`
+  leaves failure=1 of 2 → `is_success=True`). A `nak_batches` entry only produces a
+  true batch failure when every EPC in the matching batch is a data EPC. 003's T1 must
+  pick its batch accordingly.
 - **`drop_batches`** — matching requests get **no reply at all**. This is the only way
   the loopback can produce a genuine pychonet timeout; a NAK is a rejection and
   behaves differently downstream. Until now timeouts were only simulated by mocking
@@ -142,10 +155,16 @@ def fake_api(wire):              # ECHONETAPIClient(wire), logger silenced, _sta
 
 @pytest.fixture
 def make_connector(fake_hass, fake_api):
-    """Factory: make_connector(profile=..., eojgc=..., eojcc=..., eojci=..., **overrides)
-    -> ECHONETConnector, mirroring the Sharp device fixture's make() closure
-    (test_sharp_fps42y.py:135-153). `profile` selects the Wire response table
-    (§3.1) so non-Sharp connectors are constructible without code changes."""
+    """Factory: make_connector(number=1, **overrides) -> ECHONETConnector,
+    mirroring the Sharp device fixture's make() closure
+    (test_sharp_fps42y.py:135-153). Publishes fake_api under
+    hass.data[DOMAIN]["api"] (connectors.py:237 reads it in __init__ — rev. 2
+    omitted this and every call raised KeyError), seeds the fake api's state
+    under the *effective* eojgc/eojcc/eojci (rev. 2 seeded under `number`
+    only, so an eojci= override produced a connector whose instance had no
+    seeded state), and raises TypeError on unknown kwargs (kills the
+    silent `profile=` trap; see §3.1). Profile selection is on the `wire`
+    fixture, not here."""
 ```
 
 The autouse frame fixture already in `conftest.py` must be reworked to consume the
@@ -245,10 +264,24 @@ for future tool config. Recommendation: `pytest.ini` for now.
       With it: **160 passed** in 86 s — the suite exercises real `asyncio.timeout`
       paths (10 s/15 s/45 s), so a green run takes ~1.5 min, not seconds.
       Baseline is green and reproducible via `requirements-dev.txt`.
-- [x] `python -m pytest tests -v` from the repo root: full suite green —
-      **190 tests at implementation** (the 188-test rev. 1 baseline plus two
-      new `tests/test_helpers.py` scenario tests) — and the Sharp file passes
-      its 160 unchanged after the extraction (verified standalone: 160 passed).
+- [x] `python -m pytest` from the repo root: full suite green — **rev. 3: 196
+      collected, 195 passed, 1 skipped in 87.49 s** (rev. 2 baseline of 190 plus the
+      six `tests/test_make_connector.py` tests). **Correction to the rev. 2 claim:**
+      rev. 2's commit message said "190 passed / 1 skipped"; the real rev. 2 figure was
+      **189 passed / 1 skipped (190 total)** — the miscount came from ticking the box
+      on partial runs without one green full-suite run after the last test fix. The
+      history stays; this is the corrected record. Sharp file passes its 160 unchanged
+      after the extraction (verified standalone: `pytest tests/test_sharp_fps42y.py`
+      → `160 passed`).
+- [x] `tests/test_make_connector.py` (rev. 3): every connector path through the **real**
+      `ECHONETConnector` — Sharp default startup+poll; non-Sharp `HumanDetectionProfile`
+      (0x00/0x07) startup+poll via indirect `wire` parametrisation; `eojci=` override;
+      `TypeError` on unknown kwargs (incl. `profile=`); `nak_batches` and `drop_batches`
+      through `poll_pychonet` (drop with `message_timeout=3`). Verified red-then-green:
+      all six failed with `KeyError: 'echonetlite'` (connectors.py:237) before the
+      conftest fix, pass after (`6 passed`). One test needed a redesign en route: a NAK
+      on `[0x8C, 0xF1]` is *not* a batch failure (map-EPC caveat, §3.1), so the NAK
+      batch is `[0xF2, 0xF3]` — pure data EPCs.
 - [x] `tests/helpers.py`: default (Sharp-profile) Wire behaviour identical —
       proven by the Sharp suite passing all 160 tests untouched by the move.
 - [x] Revised Wire demonstrably supports the 003 scenarios: `tests/test_helpers.py`
@@ -260,6 +293,9 @@ for future tool config. Recommendation: `pytest.ini` for now.
 - [x] One `fake_hass` per test suite-wide: the Sharp `device` fixture uses the
       shared fixture and the frame fixture reuses and stops it (verified by the
       green suite; no test constructs its own `HomeAssistant` any more).
-- [x] `black --check .` clean (all 8 test files).
+- [x] `black --check` clean (`tests/` + `custom_components/`, 32 files at rev. 3);
+      `flake8 . --count --select=E9,F63,F7,F82` hard gate clean (CI's gate per
+      `.github/workflows/python-app.yml:41`), and the new/changed files are also clean
+      under the advisory `--max-line-length=127` pass.
 - [x] New files import cleanly with no HA instance side effects at collection
       time (collection runs in ~0.04 s).

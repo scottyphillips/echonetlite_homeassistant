@@ -32,6 +32,7 @@ from homeassistant.helpers import frame
 from pychonet import ECHONETAPIClient
 
 from custom_components.echonetlite.connectors import ECHONETConnector
+from custom_components.echonetlite.const import DOMAIN
 from helpers import SHARP_AIR_CLEANER, Wire
 
 # Neutral default host for the shared fixtures; the Sharp file keeps its own.
@@ -84,21 +85,49 @@ def fake_api(wire):
 @pytest.fixture
 def make_connector(fake_hass, fake_api):
     """Factory mirroring the Sharp device fixture's make() closure
-    (test_sharp_fps42y.py): seeds fake_api's state for the instance and
-    returns an ECHONETConnector. Overrides go straight into the connector's
-    instance-data dict (eojgc/eojcc/eojci/manufacturer/...); the config
-    entry the connector was built with is reachable as ``connector._entry``.
+    (test_sharp_fps42y.py): publishes fake_api under hass.data[DOMAIN]["api"]
+    (connectors.py reads it in ECHONETConnector.__init__), seeds fake_api's
+    state under the *effective* eojgc/eojcc/eojci, and returns an
+    ECHONETConnector whose config entry is reachable as ``connector._entry``.
+
+    Device selection is NOT here: the Wire/profile is chosen on the ``wire``
+    fixture (``@pytest.mark.parametrize("wire", [profile], indirect=True)``),
+    so there is exactly one path to a Wire. Unknown keyword arguments raise
+    TypeError instead of silently landing in the instance-data dict.
     """
+    # Keys ECHONETConnector.__init__ (and this fixture's seeding) understands.
+    allowed = {
+        "host",
+        "uid",
+        "uidi",
+        "name",
+        "eojgc",
+        "eojcc",
+        "eojci",
+        "manufacturer",
+        "host_product_code",
+        "ntfmap",
+        "getmap",
+        "setmap",
+    }
 
     def make(number=1, **overrides):
-        eojgc = overrides.get("eojgc", 1)
-        eojcc = overrides.get("eojcc", 0x35)
+        unknown = set(overrides) - allowed
+        if unknown:
+            hint = (
+                " — profile selection lives on the wire fixture: "
+                "@pytest.mark.parametrize('wire', [profile], indirect=True)"
+                if "profile" in unknown
+                else ""
+            )
+            raise TypeError(
+                f"make_connector got unexpected keyword argument(s): "
+                f"{sorted(unknown)}{hint}"
+            )
         data = dict(
             host=TEST_HOST,
-            uid=f"synthetic-node-{number}",
-            uidi=f"synthetic-object-{number}",
-            eojgc=eojgc,
-            eojcc=eojcc,
+            eojgc=1,
+            eojcc=0x35,
             eojci=number,
             manufacturer="Sharp",
             host_product_code="HW-A04",
@@ -107,12 +136,18 @@ def make_connector(fake_hass, fake_api):
             setmap=[0x80, 0xA0, 0xF3],
         )
         data.update(overrides)
+        # Identity follows the effective eojci, whatever the override was.
+        data.setdefault("uid", f"synthetic-node-{data['eojci']}")
+        data.setdefault("uidi", f"synthetic-object-{data['eojci']}")
+        fake_hass.data.setdefault(DOMAIN, {})["api"] = fake_api
         props = {0x80: b"\x30", 0xA0: b"\x41"}
         props[0x9F], props[0x9E] = data["getmap"], data["setmap"]
-        instances = fake_api._state.setdefault(TEST_HOST, {}).setdefault(
+        instances = fake_api._state.setdefault(data["host"], {}).setdefault(
             "instances", {}
         )
-        instances.setdefault(eojgc, {}).setdefault(eojcc, {})[number] = props
+        instances.setdefault(data["eojgc"], {}).setdefault(data["eojcc"], {})[
+            data["eojci"]
+        ] = props
         config = SimpleNamespace(title="Synthetic device", options={}, entry_id="test")
         return ECHONETConnector(data, fake_hass, config)
 

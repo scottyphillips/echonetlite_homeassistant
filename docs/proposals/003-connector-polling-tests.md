@@ -28,6 +28,13 @@ Three batches; Wire NAKs only the middle one.
 - Returns a dict containing the other batches' EPCs.
 - Does **not** raise `DeviceTimeoutError` (only an all-batches failure raises, `:855-858`).
 - The timed-out batch is logged as skipped (`:829-833`).
+- **Batch selection constraint (found 2026-12-16 while implementing 001 rev. 3):** the
+  NAKed batch must contain only *data* EPCs. pychonet's receiver never counts failures
+  for map EPCs (0x9E/0x9F/0xF0/0xF1) or UID/manufacturer/product-code EPCs
+  (`echonetapiclient.py:149-164`), so a NAK on a mixed batch can land under the OPC
+  count and be treated as success, serving cached values (verified: NAK on
+  `[0x8C, 0xF1]` → failure=1 of 2 → `is_success=True`). For the Sharp profile,
+  `[0xF2, 0xF3]` works; see `tests/test_make_connector.py`.
 
 ### T2 — All batches fail → `DeviceTimeoutError`
 
