@@ -50,12 +50,30 @@ is skipped silently; other data still returned; no raise.
 
 ### T5 — MPC batch-size backoff (`_async_update_data`, `:501-536`)
 
-Raise `EchonetMaxOpcError(rejected_size)` from the Wire on the first poll:
+Mechanism (verified): the device never rejects an oversized batch — it silently
+**truncates** it, returning fewer EPCs than requested. pychonet counts response
+properties per TID and raises `EchonetMaxOpcError(res_opc_count)` when the returned
+count falls short of the request, with `args[0]` carrying the device's *demonstrated
+capacity* (`pychonet/echonetapiclient.py:427-435`). The connector comment "Device
+rejected batch size" (`:502`) is loose wording for this.
 
-- Batch size shrinks toward `max(rejected, MIN_UPDATE_BATCH_SIZE, current_max - 1)`.
-- New size persists via `config_entries.async_update_entry` (`CONF_BATCH_SIZE_MAX`).
-- Rebuild + retry succeeds → data returned, semaphore still held (single acquire).
-- Device rejects even at minimum → `UpdateFailed` (`:511-514`).
+Test setup: stub the poll to raise `EchonetMaxOpcError(capacity)` — at unit level
+identical to what pychonet raises after detecting truncation. (An end-to-end variant
+where Wire returns truncated responses and pychonet infers the capacity belongs in
+pychonet's own suite, not here.)
+
+- Capacity below current batch → new size = `max(capacity, MIN_UPDATE_BATCH_SIZE,
+  current - 1)` (`:507-509`). Pin each clamp term: capacity 2 → floored at 3
+  (`MIN_UPDATE_BATCH_SIZE`); capacity far below → one below current at most.
+- New size persists via `config_entries.async_update_entry` (`CONF_BATCH_SIZE_MAX`,
+  `:516-524`).
+- Rebuild + retry succeeds → data returned, semaphore still held (single acquire,
+  `:526-531`).
+- Computed target still ≥ current batch size → `UpdateFailed` ("rejected batch even at
+  minimum size", `:511-514`) — shrinking is pointless when the demonstrated capacity
+  is not below what we are already sending.
+- The retry itself fails → `UpdateFailed(f"Retry failed after MPC adjustment: …")`
+  (`:532-536`).
 
 ### T6 — Activity-based availability (`:538-568`)
 
