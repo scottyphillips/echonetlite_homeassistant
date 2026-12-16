@@ -27,13 +27,12 @@ def _02A5F5(edt):
         d4 = _sint_4(edt[12:16])
     except:
         pass
-    finally:
-        return {
-            "From(-)/To(+) Grid": d1,
-            "Household Consumption": d2,
-            "Photovoltaic Origin": d3,
-            "Other Origin": d4,
-        }
+    return {
+        "From(-)/To(+) Grid": d1,
+        "Household Consumption": d2,
+        "Photovoltaic Origin": d3,
+        "Other Origin": d4,
+    }
 
 
 def _02A5F6(edt):
@@ -43,8 +42,7 @@ def _02A5F6(edt):
         d2 = float(_int(edt[4:8])) / 1000
     except:
         pass
-    finally:
-        return {"normal_direction": d1, "reverse_direction": d2}
+    return {"normal_direction": d1, "reverse_direction": d2}
 
 
 QUIRKS = {
