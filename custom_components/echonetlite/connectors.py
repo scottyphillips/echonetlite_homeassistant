@@ -88,7 +88,14 @@ def regist_as_inputs(epc_function_data):
     """
     if epc_function_data:
         if type(epc_function_data) == list:
-            if type(epc_function_data[1]) == dict and len(epc_function_data[1]) > 1:
+            # len > 1 guard: some pychonet device classes define single-element
+            # lists (e.g. ElectricVehicleCharger 0xC5), so [1] must not be
+            # indexed unconditionally (proposal 006 F1).
+            if (
+                len(epc_function_data) > 1
+                and type(epc_function_data[1]) == dict
+                and len(epc_function_data[1]) > 1
+            ):
                 return True  # Switch or Select
             if callable(epc_function_data[0]) and epc_function_data[0] == _hh_mm:
                 return True  # Time
@@ -114,7 +121,8 @@ def regist_as_binary_sensor(epc_function_data):
     )
 
     if epc_function_data:
-        if type(epc_function_data) == list:
+        # len > 1 guard for single-element EPC_FUNCTIONS lists (006 F1).
+        if type(epc_function_data) == list and len(epc_function_data) > 1:
             if epc_function_data[1] in (
                 DICT_41_ON_OFF,
                 DICT_30_TRUE_FALSE,

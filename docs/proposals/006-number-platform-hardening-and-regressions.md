@@ -2,6 +2,10 @@
 
 > **Status:** Approved — reviewed in maintainer chat 2026-12-16; fix shape A
 > (shared pure predicate) chosen for F1. F4 deferred (not approved).
+> **Revised:** 2026-12-16 rev 2 — scope extended after external review: F1
+> instances found in `connectors.py` and `switch.py`; severity raised (see F1).
+> The original approval covered shape A for F1 in number/select; the rev-2
+> extension was applied from the review findings shared by the maintainer.
 > **Created:** 2026-12-16 · **Source:** review of PR #285 (merged as `c5fb2a7`)
 > **Related:** follow-up to the #279 fixes; pure-function test direction per
 > [002](002-pure-function-tests.md), test-first order per
@@ -39,12 +43,24 @@ Some pychonet 2.8.2 device classes define **single-element** lists in
   0xCF, 0xD0, 0xD2, 0xD3, 0xD8, 0xE2, 0xE4, 0xE6, 0xE7, 0xEB, 0xED)
 - `MicromotionSensor[0xB2] = [_int]` (plus 0xBC, 0xBD)
 
-If a device's runtime `setmap` (device-supplied via `ENL_SETMAP`) ever
-contains such an EPC, `epc_function_data[1]` raises `IndexError` and takes down
-the entire platform `async_setup_entry`. The exposure is pre-existing in
-`select.py`; #285 extended the same pattern to `number.py`. No field report
-exists — `setmap` contents are only known at runtime — so this is hardening,
-not an active bug.
+### Instances (rev 2 — all verified in code)
+
+- `number.py` / `select.py` setup loops — the guard #285 introduced and the
+  pre-existing `select.py` expression; triggered by a device's runtime
+  `setmap` (device-supplied via `ENL_SETMAP`).
+- `connectors.py` `regist_as_inputs()` and `regist_as_binary_sensor()` —
+  called by `sensor.py` and `binary_sensor.py` for **every readable EPC**
+  (`_update_flags_full_list`), not only settable ones.
+- `switch.py` setup loop and `EchonetSwitch.__init__` — the loop triggers on
+  setmap; `__init__` is reachable via the `TYPE_SWITCH` const path with any
+  list entry (it indexed `[1].keys()` with no length or dict check at all).
+
+For the setmap-driven loops the trigger needs such an EPC in the device's
+setmap. But the sensor/binary_sensor path iterates readable EPCs, so an EV
+charger or micromotion sensor merely *reporting* 0xC5/0xB2 would raise
+`IndexError` and take down platform setup. Rev 2 therefore raises the
+severity from "hardening" to **potentially an active bug** — a static-review
+finding; not hardware-verified.
 
 ### Fix (shape A — shared pure predicate)
 
@@ -68,19 +84,43 @@ def is_label_decoded_epc(epc_function_data) -> bool:
 - Keeping the helper in its own module (not `__init__.py`) avoids dragging the
   config_flow/connectors import chain into pure-function tests.
 
+Rev 2 additionally guards the four remaining instances inline with
+`len(epc_function_data) > 1` before the `[1]` index (per the review's
+suggested fix). The helper is deliberately **not** reused there: the
+thresholds differ per site (`switch.py` needs exactly 2 entries for on/off;
+`regist_as_binary_sensor` checks membership in the ON/OFF dicts;
+`regist_as_inputs` must still index `[0]` for the `_hh_mm` check, so it does
+not return early). `EchonetSwitch.__init__` additionally requires dict-ness
+and >= 2 entries before deriving on/off values.
+
+### Verified-safe adjacent sites (no change)
+
+- `time.py` indexes only `[0]` — safe for single-element lists.
+- `climate.py` hardcodes the AC EPCs 0xA1/0xA3, both `[_int, dict]` in
+  pychonet 2.8.2.
+- `select.py` `__init__`'s `EPC_FUNCTIONS[epc_code][1]` (TYPE_SELECT path) is
+  a separate pre-existing concern — out of scope here.
+
 ### Test (fails first)
 
 `tests/test_number_platform.py`:
 
 - `test_is_label_decoded_epc` — parametrized pure cases incl. the
   single-element-list shape → `False`, no exception.
-- `test_single_element_list_does_not_raise_index_error` — documents the exact
-  pre-fix expression raising `IndexError` on `[_identity]`, and that the
-  helper returns `False`.
 - `test_number_setup_tolerates_single_element_epc_function_list` — drives
   `number.async_setup_entry` with a stub connector whose `EPC_FUNCTIONS` is
   `{0xC5: [_identity]}` and `setmap` `{0xC5}`; pre-fix this raises
   `IndexError`, post-fix setup completes with zero entities.
+
+Rev 2: the standalone `test_single_element_list_does_not_raise_index_error`
+was dropped per review — it mostly proved Python raises on `[x][1]`, and the
+parametrised case plus the setup test already cover the contract. New
+`tests/test_epc_function_guards.py` covers the rev-2 scope: pure cases for
+`regist_as_inputs`/`regist_as_binary_sensor` (single-element lists, positive
+cases, the `[0]`/`_hh_mm` path), a sweep over the **real**
+`ElectricVehicleCharger`/`MicromotionSensor` `EPC_FUNCTIONS` tables, and
+stub tests for the `switch.py` setup loop and `EchonetSwitch.__init__`. All
+fail pre-fix with `IndexError` (verified by stashing the guards).
 
 Before the fix this file fails at collection (helper module absent) and the
 setup test raises `IndexError`; after the fix all pass.

@@ -125,19 +125,6 @@ def test_is_label_decoded_epc(epc_function_data, expected):
     assert is_label_decoded_epc(epc_function_data) is expected
 
 
-def test_single_element_list_does_not_raise_index_error():
-    """Documents the pre-006 defect and the helper's contract.
-
-    The old inline guard raised IndexError on single-element lists; the
-    shared predicate must return False instead.
-    """
-    epc_function_data = [_identity]
-    with pytest.raises(IndexError):
-        # the exact pre-006 expression from number.py / select.py
-        type(epc_function_data) == list and type(epc_function_data[1]) == dict
-    assert is_label_decoded_epc(epc_function_data) is False
-
-
 @pytest.mark.asyncio
 async def test_number_setup_tolerates_single_element_epc_function_list():
     """A single-element EPC_FUNCTIONS list in the setmap must not break setup.
