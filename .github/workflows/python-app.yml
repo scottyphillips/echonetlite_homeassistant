@@ -1,5 +1,16 @@
-# This workflow will install Python dependencies, run tests and lint with a single version of Python
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
+# This workflow lints and syntax-checks the integration. It mirrors the
+# conventions used in the sibling pychonet repository's CI (flake8.yml):
+# ubuntu-24.04, checkout@v4, setup-python@v5 and the same flake8 gate.
+#
+# Deliberately lightweight: no Home Assistant install. The checks below are
+# fully static, so CI stays fast. The offline integration tests
+# (tests/test_sharp_fps42y.py) need the real `homeassistant` package and are
+# run locally before pushing:
+#   python -m venv .venv && .venv/bin/pip install homeassistant pytest \
+#       pytest-asyncio pychonet==2.8.2
+#   .venv/bin/python -m pytest tests -v
+#
+# For more information see: https://docs.github.com/en/actions/using-workflows
 
 name: Check for Syntax Errors
 
@@ -12,25 +23,25 @@ on:
 jobs:
   build:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
-    - uses: actions/checkout@v2
-    - name: Set up Python 3.9
-      uses: actions/setup-python@v2
+    - uses: actions/checkout@v4
+    - name: Set up Python 3.14
+      uses: actions/setup-python@v5
       with:
-        python-version: 3.9
-    # - name: Install dependencies
-    #   run: |
-    #    python -m pip install --upgrade pip
-    #    pip install flake8 pytest
-    #    if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-    # - name: Lint with flake8
-    #  run: |
+        python-version: "3.14"
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install flake8
+    - name: Lint with flake8
+      run: |
         # stop the build if there are Python syntax errors or undefined names
-    #    flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
         # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-    #    flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-    # - name: Test with pytest
-    #   run: |
-    #     pytest
+        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+    - name: Byte-compile all sources
+      run: |
+        # Fail the build if any file cannot be compiled by Python 3.14.
+        python -m compileall -q custom_components tests
