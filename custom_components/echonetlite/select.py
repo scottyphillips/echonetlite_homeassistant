@@ -12,6 +12,7 @@ from pychonet.HomeAirConditioner import (
     ENL_SWING_MODE,
 )
 from . import get_name_by_epc_code, get_device_name
+from .epc_utils import is_label_decoded_epc
 from .const import (
     CONF_DISABLED_DEFAULT,
     DOMAIN,
@@ -50,11 +51,7 @@ async def async_setup_entry(hass, config, async_add_entities, discovery_info=Non
             )
             if op_code in _non_setup_single_entity:
                 continue
-            _by_epc_func = (
-                type(epc_function_data) == list
-                and type(epc_function_data[1]) == dict
-                and len(epc_function_data[1]) > 2
-            )
+            _by_epc_func = is_label_decoded_epc(epc_function_data)
             _enl_op_code_dict = _enl_op_codes.get(op_code, {})
             if _by_epc_func or TYPE_SELECT in _enl_op_code_dict.keys():
                 entities.append(

@@ -69,8 +69,10 @@ async def async_setup_entry(hass, config, async_add_entities, discovery_info=Non
             - NON_SETUP_SINGLE_ENTITY.get(eojgc, {}).get(eojcc, set())
         ):
             epc_function_data = _epc_functions.get(op_code, None)
+            # len > 1 guard before indexing [1] (proposal 006 F1).
             _by_epc_func = (
                 type(epc_function_data) == list
+                and len(epc_function_data) > 1
                 and type(epc_function_data[1]) == dict
                 and len(epc_function_data[1]) == 2
             )
@@ -152,7 +154,14 @@ class EchonetSwitch(EchonetEntity, SwitchEntity):
         epc_function_data = (
             coordinator._instance.EPC_FUNCTIONS | _POWER_SAVING_EPC_FUNCTIONS
         ).get(epc_code, None)
-        if type(epc_function_data) == list:
+        # Guards (proposal 006 F1): single-element EPC_FUNCTIONS lists must not
+        # be indexed at [1]; a dict of >=2 entries is required for on/off.
+        if (
+            type(epc_function_data) == list
+            and len(epc_function_data) > 1
+            and type(epc_function_data[1]) == dict
+            and len(epc_function_data[1]) >= 2
+        ):
             data_keys = list(epc_function_data[1].keys())
             data_items = list(epc_function_data[1].values())
             options.update(

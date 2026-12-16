@@ -11,6 +11,7 @@ from homeassistant.components.number import NumberEntity
 from .base_entity import EchonetEntity
 from pychonet.lib.eojx import EOJX_CLASS
 from . import get_name_by_epc_code
+from .epc_utils import is_label_decoded_epc
 from .const import (
     CONF_DISABLED_DEFAULT,
     DOMAIN,
@@ -37,13 +38,8 @@ async def async_setup_entry(hass, config, async_add_entities, discovery_info=Non
         ):
             # Skip EPCs that pychonet decodes to labels; select.py creates a
             # select entity for them under the same condition.
-            epc_function_data = entity["echonetlite"]._instance.EPC_FUNCTIONS.get(
-                op_code, None
-            )
-            if (
-                type(epc_function_data) == list
-                and type(epc_function_data[1]) == dict
-                and len(epc_function_data[1]) > 2
+            if is_label_decoded_epc(
+                entity["echonetlite"]._instance.EPC_FUNCTIONS.get(op_code)
             ):
                 continue
             if TYPE_NUMBER in _enl_op_codes.get(op_code, {}).keys():
