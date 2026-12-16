@@ -1,0 +1,145 @@
+# Proposal 006: Number platform hardening and regressions
+
+> **Status:** Approved — reviewed in maintainer chat 2026-12-16; fix shape A
+> (shared pure predicate) chosen for F1. F4 deferred (not approved).
+> **Created:** 2026-12-16 · **Source:** review of PR #285 (merged as `c5fb2a7`)
+> **Related:** follow-up to the #279 fixes; pure-function test direction per
+> [002](002-pure-function-tests.md), test-first order per
+> [004](004-review-findings-regressions-and-fixes.md).
+
+PR #285 fixed both defects reported in #279 (number entities raising
+`AttributeError` on `_update_data` at add time, and `int("Level 1")` on
+0x026B EPC 0xE8). The review verified both fixes against pychonet 2.8.2 and
+`const.py`, and found the remaining items below. All findings were located by
+static review plus offline probes against the installed pychonet; none require
+hardware.
+
+---
+
+## F1 — Single-element `EPC_FUNCTIONS` lists can break platform setup (defect)
+
+### Problem (`custom_components/echonetlite/number.py`, `select.py`)
+
+The label-dict guard merged with #285 (`number.py:40-49`) and the pre-existing
+`_by_epc_func` expression (`select.py:53-57`) both index `[1]` after only a
+`type(...) == list` check:
+
+```python
+if (
+    type(epc_function_data) == list
+    and type(epc_function_data[1]) == dict
+    and len(epc_function_data[1]) > 2
+):
+```
+
+Some pychonet 2.8.2 device classes define **single-element** lists in
+`EPC_FUNCTIONS` — verified offline:
+
+- `ElectricVehicleCharger[0xC5] = [_unsigned_long]` (plus 0xC8, 0xCA, 0xCE,
+  0xCF, 0xD0, 0xD2, 0xD3, 0xD8, 0xE2, 0xE4, 0xE6, 0xE7, 0xEB, 0xED)
+- `MicromotionSensor[0xB2] = [_int]` (plus 0xBC, 0xBD)
+
+If a device's runtime `setmap` (device-supplied via `ENL_SETMAP`) ever
+contains such an EPC, `epc_function_data[1]` raises `IndexError` and takes down
+the entire platform `async_setup_entry`. The exposure is pre-existing in
+`select.py`; #285 extended the same pattern to `number.py`. No field report
+exists — `setmap` contents are only known at runtime — so this is hardening,
+not an active bug.
+
+### Fix (shape A — shared pure predicate)
+
+Add a dependency-free module `custom_components/echonetlite/epc_utils.py`:
+
+```python
+def is_label_decoded_epc(epc_function_data) -> bool:
+    return (
+        isinstance(epc_function_data, list)
+        and len(epc_function_data) > 1
+        and isinstance(epc_function_data[1], dict)
+        and len(epc_function_data[1]) > 2
+    )
+```
+
+- `number.py`: replace the inline guard with a call to the helper.
+- `select.py`: replace the `_by_epc_func` expression with the helper (same
+  semantics, deduplicated).
+- `isinstance` replaces `type() ==` — identical behaviour for real lists,
+  and the `len(...) > 1` term closes the `IndexError` hole.
+- Keeping the helper in its own module (not `__init__.py`) avoids dragging the
+  config_flow/connectors import chain into pure-function tests.
+
+### Test (fails first)
+
+`tests/test_number_platform.py`:
+
+- `test_is_label_decoded_epc` — parametrized pure cases incl. the
+  single-element-list shape → `False`, no exception.
+- `test_single_element_list_does_not_raise_index_error` — documents the exact
+  pre-fix expression raising `IndexError` on `[_identity]`, and that the
+  helper returns `False`.
+- `test_number_setup_tolerates_single_element_epc_function_list` — drives
+  `number.async_setup_entry` with a stub connector whose `EPC_FUNCTIONS` is
+  `{0xC5: [_identity]}` and `setmap` `{0xC5}`; pre-fix this raises
+  `IndexError`, post-fix setup completes with zero entities.
+
+Before the fix this file fails at collection (helper module absent) and the
+setup test raises `IndexError`; after the fix all pass.
+
+---
+
+## F2 — Regression guard: 0x026B label-decoded EPC skip (#285 behaviour)
+
+### Problem
+
+PR #285's skip has no test. The behaviour must be locked in: for an electric
+water heater (0x02/0x6B), `const.py` defines 9 `TYPE_NUMBER` EPCs
+(0xB3, 0xD1, 0xD3, 0xE0, 0xE7, 0xE8, 0xEE, 0xD4, 0xD6), but pychonet decodes
+0xE8 to an 8-entry label dict (`"Level 1"`..`"Level 8"`), which `select.py`
+owns. The number platform must create exactly the other 8.
+
+### Test
+
+`test_number_setup_skips_label_decoded_epc_0xe8` — drives
+`number.async_setup_entry` with a stub connector using the real
+`ElectricWaterHeater.EPC_FUNCTIONS` and the real `const.ENL_OP_CODES[0x02][0x6B]`
+block; asserts `0xE8 not in created codes` and `created == the other 8`.
+Passes before and after F1's fix (guard against regression, per the 004
+test-first pattern).
+
+---
+
+## F3 — Regression guard: `native_value` before the first poll (#285 behaviour)
+
+### Problem
+
+Issue #279 (1): the pre-#285 fallback read `coordinator._update_data`, which
+does not exist since the 4.0.0 Data-Coordinator rewrite (verified: the
+attribute is referenced nowhere but `number.py`), so every number entity
+raised `AttributeError` at add time. #285 replaced the fallback with `None`.
+
+### Test
+
+`test_native_value_is_none_before_first_poll` — stub connector deliberately
+has **no** `_update_data` attribute; asserts `native_value is None` with empty
+`coordinator.data`. Plus value cases: plain read (0xB3 → 60) and the
+`as_zero` offset (0xE8: 0x35 → 5). Passes before and after (regression lock).
+
+---
+
+## F4 — Deferred: dead fallback branches in `native_max_value` (not approved)
+
+`number.py` `native_max_value` (~lines 112-123 post-merge) still contains
+"Fallback to connector data" branches that re-read `self.coordinator.data` —
+redundant duplicates left over from the same 4.0.0 rewrite that #285 fixed.
+Cleanup deferred per maintainer decision 2026-12-16; track here so it is not
+lost.
+
+---
+
+## Out of scope (recorded limitation)
+
+Label dicts of **1-2 entries** are not select-style by the shared threshold,
+so an EPC marked `TYPE_NUMBER` in `const.py` whose pychonet entry carries such
+a dict would still crash on `int(label)`. No offender was found in the classes
+inspectable offline; the threshold is shared with `select.py` and changing it
+is a separate decision.
