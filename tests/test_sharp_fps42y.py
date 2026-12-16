@@ -11,11 +11,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from pychonet import ECHONETAPIClient
-from pychonet.lib.const import GETRES, GET_SNA, SETC, SETRES, SETC_SND
-from pychonet.lib.functions import decodeEchonetMsg
+from pychonet.lib.const import SETC
 
 from custom_components.echonetlite import binary_sensor, select, sensor, switch
 from homeassistant.components.fan import FanEntityFeature
@@ -30,6 +28,7 @@ from custom_components.echonetlite.sharp import (
     sharp_field,
     sharp_value,
 )
+from helpers import Wire
 
 HOST = "sharp-test.invalid"
 
@@ -47,83 +46,14 @@ FXS120V_READBACK = {
 }
 
 
-class Wire:
-    """Device responses through the actual pychonet encoder and receiver."""
-
-    def __init__(self, model="FPS42Y"):
-        self.frames = []
-        self.mode = 0x20
-        self.led = 0xF0
-        self.lock = 0
-        self.model_name = model
-        self.model = model.encode().ljust(12, b"\0")
-        self.nack = False
-        self.mismatch = False
-        self.get_nack = False
-
-    def subscribe(self, callback):
-        self.callback = callback
-
-    def send(self, frame, addr):
-        self.frames.append(bytes(frame))
-        request = decodeEchonetMsg(frame)
-        setter = request["ESV"] == SETC
-        nack = self.nack or (not setter and self.get_nack)
-        if setter and not nack and not self.mismatch:
-            payload = request["OPC"][0]["EDT"]
-            assert len(payload) == 27
-            if payload[:4] == bytes.fromhex("01010000"):
-                self.mode = payload[4]
-            elif payload[:4] == bytes.fromhex("00004000"):
-                self.led = payload[26]
-            elif payload[:4] == bytes.fromhex("00400000"):
-                self.lock = payload[18]
-            else:
-                raise AssertionError("Unexpected write mask")
-        f1, f2, f3 = bytearray(40), bytearray(40), bytearray(27)
-        f1[3], f1[4], f1[28] = 30, 43, 18
-        f2[25] = 0xFF
-        f3[4], f3[18], f3[26] = self.mode, self.lock, self.led
-        values = {
-            0x8C: self.model,
-            0x80: b"\x30",
-            0xA0: bytes([{0x14: 0x31, 0x15: 0x35, 0x16: 0x37}.get(self.mode, 0x41)]),
-            0xF1: bytes(f1),
-            0xF2: bytes(f2),
-            0xF3: bytes(f3),
-        }
-        body = bytearray()
-        for opc in request["OPC"]:
-            epc = opc["EPC"]
-            value = (
-                opc["EDT"]
-                if setter and nack
-                else b"" if setter or nack else values[epc]
-            )
-            body.extend(bytes((epc, len(value))) + value)
-        esv = (
-            (SETC_SND if setter else GET_SNA)
-            if nack
-            else (SETRES if setter else GETRES)
-        )
-        response = (
-            frame[:4]
-            + frame[7:10]
-            + frame[4:7]
-            + bytes((esv, len(request["OPC"])))
-            + body
-        )
-        asyncio.create_task(self.callback(bytes(response), addr))
-
-
 @pytest_asyncio.fixture(params=sorted(SHARP_AIR_CLEANER_MODELS))
-async def device(tmp_path, request):
+async def device(fake_hass, request):
     # Every test in this module runs once per verified model, so a change that
     # only suits one of them fails here instead of in someone's living room.
-    wire = Wire(request.param)
+    wire = Wire(model=request.param)
     api = ECHONETAPIClient(wire)
     api._logger = lambda *args: None
-    hass = HomeAssistant(str(tmp_path))
+    hass = fake_hass
     hass.data["echonetlite"] = {"api": api}
     config = SimpleNamespace(title="Synthetic air cleaner", options={}, entry_id="test")
     api._state[HOST] = {
@@ -153,7 +83,7 @@ async def device(tmp_path, request):
         return ECHONETConnector(data, hass, config)
 
     yield make, wire, api, hass, config
-    await hass.async_stop()
+    # Teardown of the HA instance belongs to the shared fake_hass fixture.
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,6 @@
 # Proposal 001: Test foundation — shared fixtures and runner
 
-> **Status:** Approved (2026-12-16, rev. 2 — approved after two review rounds; **lands first**, 003 depends on it. Gate: the §5 extraction check — the Sharp suite must still pass its 160 tests after the Wire move.)
+> **Status:** Implemented (2026-12-16, rev. 2 — approved after two review rounds; implemented on master: `tests/helpers.py`, shared conftest fixtures, `pytest.ini`, `tests/test_helpers.py`; full suite 190 green, Sharp file's 160 unchanged after the Wire extraction)
 > **Created:** 2026-12-16 · **Source:** December 2026 codebase review session
 > **Related:** [002](002-pure-function-tests.md), [003](003-connector-polling-tests.md) depend on this foundation.
 
@@ -245,19 +245,21 @@ for future tool config. Recommendation: `pytest.ini` for now.
       With it: **160 passed** in 86 s — the suite exercises real `asyncio.timeout`
       paths (10 s/15 s/45 s), so a green run takes ~1.5 min, not seconds.
       Baseline is green and reproducible via `requirements-dev.txt`.
-- [ ] `python -m pytest tests -v` from the repo root: full suite green — **188 tests
-      at rev. 1** — and the Sharp file still passes its 160 unchanged (same count as
-      before extraction).
-- [ ] `tests/helpers.py`: default (Sharp-profile) Wire behaviour identical — re-run
-      the Sharp suite before/after the extraction and diff results.
-- [ ] Revised Wire demonstrably supports the 003 scenarios: per-request batch NAK
-      (003 T1) and a dropped batch that raises a real timeout through the loopback
-      rather than via a `getMessage` mock.
-- [ ] `pytest.ini` with `pythonpath = .`: bare `pytest` collects the full suite
-      (188 tests) from a **subdirectory** of the repo root (e.g. `tests/`) —
-      not from an unrelated CWD, which never finds the ini.
-- [ ] One `fake_hass` per test suite-wide: the Sharp `device` fixture uses the
-      shared fixture instead of constructing its own `HomeAssistant`, and the
-      frame fixture stops it (no lingering HA instances).
-- [ ] `black --check .` clean.
-- [ ] New files import cleanly with no HA instance side effects at collection time.
+- [x] `python -m pytest tests -v` from the repo root: full suite green —
+      **190 tests at implementation** (the 188-test rev. 1 baseline plus two
+      new `tests/test_helpers.py` scenario tests) — and the Sharp file passes
+      its 160 unchanged after the extraction (verified standalone: 160 passed).
+- [x] `tests/helpers.py`: default (Sharp-profile) Wire behaviour identical —
+      proven by the Sharp suite passing all 160 tests untouched by the move.
+- [x] Revised Wire demonstrably supports the 003 scenarios: `tests/test_helpers.py`
+      covers per-request batch NAK (003 T1 shape: matching request rejected
+      whole-frame, non-matching served) and a dropped batch raising a genuine
+      timeout through the loopback with `message_timeout=3` (003 T4 shape).
+- [x] `pytest.ini` with `pythonpath = .`: bare `pytest` from a **subdirectory**
+      of the repo root (`tests/`) collects the full suite — verified.
+- [x] One `fake_hass` per test suite-wide: the Sharp `device` fixture uses the
+      shared fixture and the frame fixture reuses and stops it (verified by the
+      green suite; no test constructs its own `HomeAssistant` any more).
+- [x] `black --check .` clean (all 8 test files).
+- [x] New files import cleanly with no HA instance side effects at collection
+      time (collection runs in ~0.04 s).
