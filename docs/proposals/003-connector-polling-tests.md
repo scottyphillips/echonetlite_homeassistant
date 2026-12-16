@@ -1,0 +1,106 @@
+# Proposal 003: Connector polling test suite
+
+> **Status:** Proposed
+> **Created:** 2026-12-16 · **Source:** December 2026 codebase review session
+> **Related:** [001](001-test-foundation.md) provides the fixtures and the Wire batch-NAK
+> hook this suite needs.
+
+---
+
+## 1. Background
+
+`ECHONETConnector` (`connectors.py`, 1200 lines) is the polling heart of the integration:
+batched GETs, push-notification merging, MPC backoff, availability gating and STATMAP
+reconciliation. It is the highest-risk untested surface — every entity's state flows
+through it, and its failure modes (spurious `UpdateFailed`, stale cache, permanent
+timeout loops) are exactly what users report. The existing Sharp suite exercises only its quirk-loading
+and SET paths.
+
+All tests land in `tests/test_connector_polling.py`, using proposal 001's `make_connector`
+fixture and a Wire extended with batch-level NACKs.
+
+## 2. Test specifications
+
+### T1 — Partial batch timeout serves the rest (`poll_pychonet`, `connectors.py:782-858`)
+
+Three batches; Wire NAKs only the middle one.
+
+- Returns a dict containing the other batches' EPCs.
+- Does **not** raise `DeviceTimeoutError` (only an all-batches failure raises, `:855-858`).
+- The timed-out batch is logged as skipped (`:829-833`).
+
+### T2 — All batches fail → `DeviceTimeoutError`
+
+Wire NAKs everything. Assert the raise, and that the comparison at `:855` uses the
+*actually polled* batch list — i.e. repeat with `include_ntf=True` and with
+`batches_override` so the prune/override paths are covered by the same assertion.
+
+### T3 — Queue-busy (`None`) is a cache-serve, not an error (`:811-819`)
+
+Wire returns `None` for one batch (simulating pychonet's `_waiting` busy path). The batch
+is skipped silently; other data still returned; no raise.
+
+### T4 — Singleton EPC retry and keying (`:864-908`)
+
+- Singleton times out on attempt 1, succeeds on attempt 2 → value stored under its EPC
+  key (the explicit `update_data[epc] = singleton_data` at `:908` — single-EPC `update()`
+  returns a bare value, not a dict; a regression here loses the reading entirely).
+- Singleton fails both attempts → warning logged, cached data served, no raise.
+- Singleton not in `_update_flags_full_list` → skipped (`:865-866`).
+
+### T5 — MPC batch-size backoff (`_async_update_data`, `:501-536`)
+
+Raise `EchonetMaxOpcError(rejected_size)` from the Wire on the first poll:
+
+- Batch size shrinks toward `max(rejected, MIN_UPDATE_BATCH_SIZE, current_max - 1)`.
+- New size persists via `config_entries.async_update_entry` (`CONF_BATCH_SIZE_MAX`).
+- Rebuild + retry succeeds → data returned, semaphore still held (single acquire).
+- Device rejects even at minimum → `UpdateFailed` (`:511-514`).
+
+### T6 — Activity-based availability (`:538-568`)
+
+- `DeviceTimeoutError` + `api.last_activity(host)` within `ACTIVITY_TIMEOUT` (300 s) →
+  cached `self.data` served, debug log.
+- Silence beyond the threshold (or `last_activity` never) → `UpdateFailed("Offline: …")`
+  with the elapsed/never string (`:559-567`).
+
+### T7 — STATMAP pruning and reconciliation (`_make_batch_request_flags` `:1030-1110`,
+`_maybe_reconcile_statmap` `:590-655`)
+
+- ntfmap EPCs excluded from `_update_flag_batches`, present in `_statmap_flag_batches`.
+- Sharp air-cleaner exception: `0xF3` re-included in normal polling (`:1060-1063`).
+- `CONF_FORCE_POLLING=True` disables the prune entirely.
+- Reconcile fires only after `STATMAP_RECONCILE_INTERVAL` (300 s) — monkeypatch
+  `time.monotonic`; a reconcile whose poll fails never fails the host cycle and the
+  clock still advances (`finally` at `:650-653`).
+
+### T8 — Push-notification merge safety (`async_update_callback`, `:657-720`)
+
+- INF for an ntfmap EPC updates only that EPC in `coordinator.data`; listeners notified.
+- `None` values are dropped — good cached data is never overwritten (`:706-708`).
+- Empty `ntfmap` → no-op (`:671-673`).
+- Scalar raw (single EPC) vs dict raw (multi EPC) both handled (`:698-704`).
+
+## 3. Design decisions
+
+1. **Wire extension** (from 001): `nak_batches` intersects per-request EPC lists; the
+   existing full-frame NAK path stays for T2-style total failure.
+2. **Time control**: T6/T7 monkeypatch `time.monotonic` rather than sleeping — the suite
+   must stay sub-second.
+3. **No real `ECHONETAPIClient`** where a stub suffices: T6 only needs `last_activity`;
+   T5 needs `async_update_entry` on a `SimpleNamespace` config entry (as the Sharp
+   fixture already does).
+
+## 4. Non-goals
+
+- No change to `connectors.py` — this proposal only adds tests. (Defects found while
+  writing them become findings for [004](004-review-findings-regressions-and-fixes.md)-style
+  proposals, not silent fixes.)
+- No coverage of `async_setup_entry`/config flow — that is [005](005-setup-config-flow-platform-coverage.md).
+
+## 5. Validation checklist
+
+- [ ] `python -m pytest tests/test_connector_polling.py -v` green from the repo root.
+- [ ] Suite runtime under ~5 s (no real sleeps).
+- [ ] Full suite (`python -m pytest tests -v`) still green; Sharp file untouched.
+- [ ] `black --check .` clean.

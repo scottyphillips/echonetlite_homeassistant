@@ -1,0 +1,98 @@
+# Proposal 005: Setup, config flow and platform coverage (direction-level)
+
+> **Status:** Proposed — direction-level only. Each area below needs a scoping decision
+> before it becomes an implementation spec with exact test cases.
+> **Created:** 2026-12-16 · **Source:** December 2026 codebase review session
+> **Related:** [001](001-test-foundation.md) fixtures; [003](003-connector-polling-tests.md)
+> covers the connector internals this proposal deliberately excludes.
+
+---
+
+## Why these are direction-level
+
+The five areas below are the remaining untested surface. Unlike 002/003, each needs a
+design decision first (what to fake, how deep to go, what the assertion contract is),
+so per the pychonet precedent they are recorded as findings with proposed directions,
+not as ready-to-implement specs.
+
+## D1 — `async_setup_entry` budgets and two-pass setup (`__init__.py:179-445`)
+
+**What it does:** a ~90 s wall-clock budget (`SETUP_BUDGET = 90.0` at `:65`, helper
+`_remaining_setup_budget` at `:73-75`) guards discovery (`DISCOVERY_MIN/MAX_BUDGET`
+`:66-67`, checked at `:232-238`) and per-instance initial fetches (`INSTANCE_MIN/MAX_BUDGET`
+`:68-69`, checked at `:322-328`); failure paths raise `ConfigEntryNotReady` with distinct
+messages (discovery budget `:234`, connection error `:246`, discovery timeout `:250`,
+instance budget `:324`, IP-change `KeyError`→`ConfigEntryNotReady` `:380-383`). Pass 2
+(`:401-426`) deliberately performs no network I/O — it registers schedulers via
+`async_set_updated_data()` (`:416`).
+
+**Why it matters:** budget exhaustion is the difference between "setup retries" and
+"half-configured entry"; the two-pass split is the mechanism behind IP-change recovery
+and queue-contention avoidance for many-instance IPs.
+
+**Direction / decision needed:** monkeypatch the budget clock (as in 003 T6/T7) and
+assert (a) exhaustion at each boundary raises the right exception, (b) pass 2 performs
+no network calls. Decide whether the test drives real `async_setup_entry` (heavy, needs a
+fake `hass` + platforms) or the helpers only (`_remaining_setup_budget` /
+`_run_with_timeout`, cheap, misses the wiring).
+
+## D2 — Discovery / config flow (`config_flow.py:61-253`)
+
+**What it does:** `enumerate_instances` broadcasts UDP discovery (`lib.udpserver`),
+polls every host for STATMAP/EPC maps with retries (`:196-202`), handles the
+busy-wait loop and instance dedup, and returns a list the flow UI renders.
+
+**Why it matters:** it is the entry point for every user; its failure modes are silent
+(empty result → "no devices found" with no error).
+
+**Direction / decision needed:** the busy-wait loop and UDP sockets make a naive fake
+flaky. Decide between (a) Wire-backed fake hosts via a loopback UDP responder (most
+realistic, needs an async socket fixture in 001), or (b) monkeypatching
+`ECHONETAPIClient.discover`/`get_device_info` (fast, tests the dedup/retry logic only).
+Recommend (b) first, (a) later.
+
+## D3 — OptionsFlowHandler schemas (`config_flow.py:420-597`)
+
+**What it does:** builds the options form per device class (HVAC / air cleaner / misc),
+including the conditional step schema and default values (`STEP_USER_DATA_SCHEMA`
+shape at `:51-56`).
+
+**Why it matters:** schema construction is pure logic over config-entry data — cheap
+tests with high regression value (a broken schema bricks the options UI).
+
+**Direction / decision needed:** minimal — instantiate `OptionsFlowHandler` with a fake
+`ConfigEntry`, call the schema builders, assert field sets/defaults. Decide whether the
+misplaced docstring at `:341` and `str.strip(x)` at `:180` (style findings from the
+review) are fixed here or deferred to a sweep.
+
+## D4 — Sensor value pipeline (`sensor.py:96-230`, `EchonetSensor` at `:433+`)
+
+**What it does:** the `ValueProcessor` chain (Extraction → Multiplier → Accessor/DictKey
+→ Icon, `:104-230`) turns raw EPC payloads into display values; `get_attr_native_value`
+(`:496+`) drives it per update.
+
+**Why it matters:** every numeric reading users see flows through this chain; the
+processing contexts are plain dataclasses, so processor-level tests are pure and fast.
+
+**Direction / decision needed:** decide whether to test processors directly (recommended:
+pure, covers the arithmetic and unit paths) or end-to-end through a constructed entity
+(needs the 001 fixtures; covers wiring). Both have a place; processors first.
+
+## D5 — Climate platform (`climate.py`, 591 lines)
+
+**What it does:** `EchonetClimate` (`:91+`) maps HVAC mode / swing / temperature /
+humidity between HA traits and ECHONET setmaps, with `async_add_devices`-era setup
+(`:69`).
+
+**Why it matters:** the largest platform file, most stateful mapping logic, and it uses
+the deprecated `async_add_devices` API (review finding). Highest value, highest effort.
+
+**Direction / decision needed:** needs setmap-driven Wire fixtures per device class
+(HVAC vs AirCleaner differ); decide scope (mode mapping only vs full trait coverage) and
+whether the `async_add_devices` migration is bundled or separate.
+
+## Validation checklist (applies to whichever spec emerges)
+
+- [ ] Each chosen direction produces a spec with exact test cases before implementation.
+- [ ] No production change without its own approved spec (this proposal is deliberately
+      spec-free).
