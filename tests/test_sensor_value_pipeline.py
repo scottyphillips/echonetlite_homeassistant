@@ -3,7 +3,9 @@
 Tests-only: pins the current behaviour of the ValueProcessor chain in
 custom_components/echonetlite/sensor.py; no production file is modified. Per
 the 005 rev 2 review guidance this batch tests the processors directly —
-plain dataclasses, no Wire, no entity construction. Suspected defects found
+plain dataclasses, no Wire. S5 (rev 2, PR #294 review) drives the real
+get_attr_native_value unbound on a minimal stub — the P4 pattern — no
+entity construction. Suspected defects found
 while pinning (F1 optional-multiplier invalidation, F3 length-guard scope)
 are flagged in docstrings and recorded report-only in the proposal.
 Baseline: master bf0d3bc. Run from the repo root:
@@ -27,6 +29,7 @@ from custom_components.echonetlite.const import (
     CONF_TYPE,
 )
 from custom_components.echonetlite.sensor import (
+    EchonetSensor,
     ExtractionProcessor,
     IconProcessor,
     MultiplierProcessor,
@@ -353,23 +356,22 @@ def test_icon_without_positive_key_untouched():
 
 
 # ---------------------------------------------------------------------------
-# S5 — Pipeline composition. Mirrors the production order built by
-# get_attr_native_value (sensor.py:515-520: Extraction -> Multiplier ->
-# Normalization -> Icon) without constructing an entity (proposal 008 §5).
+# S5 — Pipeline composition: the real get_attr_native_value (sensor.py:496-526)
+# driven unbound on a minimal stub, as P4 did for the unique-id builders
+# (test_pure_functions.py:41-56). No entity is constructed; the stub carries
+# exactly what the method touches: _op_code, _sensor_attributes and
+# coordinator.data.
 # ---------------------------------------------------------------------------
 
-_PIPELINE = (
-    ExtractionProcessor,
-    MultiplierProcessor,
-    NormalizationProcessor,
-    IconProcessor,
-)
 
-
-def _run_pipeline(context):
-    for processor_cls in _PIPELINE:
-        context = processor_cls().process(context)
-    return context
+def _sensor_stub(data, attributes, op_code=0xE0):
+    """Minimal offline stand-in: get_attr_native_value only touches
+    self._op_code, self._sensor_attributes and self.coordinator.data."""
+    return SimpleNamespace(
+        _op_code=op_code,
+        _sensor_attributes=attributes,
+        coordinator=SimpleNamespace(data=data),
+    )
 
 
 def test_pipeline_dict_key_multiplier_then_icon():
@@ -378,20 +380,24 @@ def test_pipeline_dict_key_multiplier_then_icon():
         CONF_MULTIPLIER: 2,
         **_ICON_ATTRS,
     }
-    payload = {"p": -3}
-    ctx = _context(payload, payload, attrs)
-    out = _run_pipeline(ctx)
-    assert out.current_value == -6
-    assert out.attributes[CONF_ICON] == "mdi:arrow-down"
+    stub = _sensor_stub({0xE0: {"p": -3}}, attrs)
+    assert EchonetSensor.get_attr_native_value(stub) == -6
+    assert attrs[CONF_ICON] == "mdi:arrow-down"
 
 
 def test_pipeline_sentinel_is_normalised_after_extraction():
     # Normalisation must see the *extracted* 126 (sentinel -> None), not
-    # the raw dict — pinning that extraction runs first, and that a nulled
-    # value skips the icon stage.
-    attrs = {"dict_key": "t", CONF_TYPE: SensorDeviceClass.TEMPERATURE}
-    payload = {"t": 126}
-    ctx = _context(payload, payload, attrs)
-    out = _run_pipeline(ctx)
-    assert out.current_value is None
-    assert CONF_ICON not in out.attributes
+    # the raw dict — pinning that extraction runs first. The icon triplet
+    # is present so the "icon stage skipped" assertion can actually fail:
+    # with the stages reordered, the icon stage would see 126 and set it.
+    attrs = {"dict_key": "t", CONF_TYPE: SensorDeviceClass.TEMPERATURE, **_ICON_ATTRS}
+    stub = _sensor_stub({0xE0: {"t": 126}}, attrs)
+    assert EchonetSensor.get_attr_native_value(stub) is None
+    assert CONF_ICON not in attrs
+
+
+def test_pipeline_missing_op_code_returns_none():
+    # The real guard at sensor.py:502-503 — never reachable through a
+    # local copy of the stage list (PR #294 review).
+    stub = _sensor_stub({}, {CONF_TYPE: SensorDeviceClass.TEMPERATURE})
+    assert EchonetSensor.get_attr_native_value(stub) is None

@@ -2,7 +2,9 @@
 
 > **Status:** Proposed — spec materialising the 005 rev 2 review scoping for D4;
 > the tests-only implementation rides in the same PR and lands only on review approval.
-> **Created:** 2026-12-17 · **Source:** [005](005-setup-config-flow-platform-coverage.md)
+> **Created:** 2026-12-17 · **Rev 2:** 2026-12-17 (PR #294 review: S5 drives
+> the real `get_attr_native_value` unbound, mutation-verified; duplicated
+> heading fixed) · **Source:** [005](005-setup-config-flow-platform-coverage.md)
 > rev 2 review guidance ("D4 … test the processors directly")
 > **Baseline:** master `bf0d3bc`
 > **Related:** [002](002-pure-function-tests.md) — precedent for a tests-only
@@ -97,17 +99,24 @@ the four stages in the order above (`:515-520`).
 - No `icon_positive` key → untouched even for numeric values (the gate at
   `:199-203`).
 
-### S5 — Pipeline composition
+### S5 — Pipeline composition (rev 2: real method, unbound)
 
-Mirror the production order (`:515-520`) by running the four stages over one
-`ProcessingContext`, without constructing an entity (§5):
+Drive the real `get_attr_native_value` (`:496-526`) unbound on a minimal
+`SimpleNamespace` stub carrying `_op_code`, `_sensor_attributes` and
+`coordinator.data` — the P4 pattern (`test_pure_functions.py:41-56`). No
+entity is constructed (§5.3). Mutation-verified per the PR #294 review:
+swapping extraction/normalisation fails case 2; removing the multiplier
+stage fails case 1.
 
 - dict payload + `dict_key` + direct multiplier + icon triplet: extract −3 →
   scale to −6 → generic normalisation passes → negative icon selected.
-- dict payload + `dict_key` + temperature class: normalisation must see the
-  **extracted** 126 (sentinel → `None`), not the raw dict — pinning that
-  extraction runs first and that a nulled value skips the icon stage.
-## 4. Findings (report-only — no production change in this proposal)
+- dict payload + `dict_key` + temperature class **with the icon triplet
+  present**: normalisation must see the **extracted** 126 (sentinel →
+  `None`) and the icon stage must be skipped — the triplet makes the
+  "icon skipped" assertion falsifiable.
+- `op_code` absent from `coordinator.data` → the real guard (`:502-503`)
+  returns `None` (unreachable through a local copy of the stage list).
+
 ## 4. Findings (report-only — no production change in this proposal)
 
 Per the 003 convention, defects/observations found while writing the pins are
@@ -121,7 +130,9 @@ recorded here and in the PR description, not fixed:
   `CONF_MULTIPLIER_OPCODE: 0xE1` with `CONF_MULTIPLIER_OPTIONAL_OPCODE: 0xD3`
   (`const.py:1070-1071, 1080-1081`); when 0xD3 is absent from coordinator
   data the E0/E3 energy readings are nulled. S2 pins the current behaviour;
-  a fix would be a separate proposal and would update that pin.
+  the fix is proposal 009 (directed by the PR #294 review — the ECHONET
+  APPENDIX confirms an unimplemented coefficient "shall be treated as 1")
+  and it updates that pin.
 - **F2 — the dynamic icon never reaches the entity** (`sensor.py:192-211`
   vs `:459`). `IconProcessor` mutates `attributes[CONF_ICON]` per update,
   but `EchonetSensor.__init__` snapshots `self._attr_icon` once and no
@@ -143,11 +154,14 @@ recorded here and in the PR description, not fixed:
 2. **Pin current behaviour, including suspected defects**, with the finding
    flagged in the test docstring (002 precedent: the dead-branch pin). A
    future fix must consciously update the pin.
-3. **Composition by mirroring, not construction.** Driving the real
-   `get_attr_native_value` would require building an `EchonetSensor`
-   (`coordinator._api._state`, `get_device_name`, …) — heavier faking that
-   005 explicitly deferred ("Both have a place; processors first"). S5
-   mirrors the `:515-520` order and says so.
+3. **Composition via the real method, unbound (rev 2).** A local copy of
+   the stage list proves nothing about `sensor.py` — reordering or deleting
+   a stage there leaves the copy green (PR #294 review). Instead S5 calls
+   `EchonetSensor.get_attr_native_value` unbound on a stub carrying only
+   `_op_code`, `_sensor_attributes`, `coordinator.data` — the P4 pattern.
+   Full entity construction (the `__init__` chain: `coordinator._api._state`,
+   `get_device_name`, …) stays deferred per 005 ("Both have a place;
+   processors first").
 4. **Float expectations** use `pytest.approx` only where the shipped
    multiplier is decimal (0.001); int results are exact literals.
 
@@ -155,7 +169,9 @@ recorded here and in the PR description, not fixed:
 
 - No production change (tests-only batch; F1-F3 are findings for a future
   fix proposal).
-- No `EchonetSensor`/`get_attr_native_value` entity-level wiring tests —
+- No full `EchonetSensor` construction (the `__init__` chain needs
+  `coordinator._api._state`, `get_device_name`, …) — S5 drives
+  `get_attr_native_value` unbound instead; entity-level wiring remains a
   candidate follow-up under 005 D4's deferred "end-to-end" half.
 - No `async_setup_entry` sensor configuration logic (`sensor.py:214-430`) —
   that is 005 D1 territory.
@@ -165,6 +181,9 @@ recorded here and in the PR description, not fixed:
 
 - [ ] `.venv/bin/python -m pytest tests/test_sensor_value_pipeline.py -v`
       green from the repo root.
+- [ ] S5 mutation demo (PR #294 review): extraction↔normalisation swapped
+      and multiplier stage removed in `sensor.py` — S5 red both times,
+      then reverted (`git diff` clean).
 - [ ] Full suite (`.venv/bin/python -m pytest tests -v`) still green.
 - [ ] `.venv/bin/black --check tests/ custom_components/` clean.
 - [ ] `flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics`
