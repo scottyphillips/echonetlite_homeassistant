@@ -216,6 +216,23 @@ def test_multiplier_required_missing_short_circuits_before_optional():
     assert MultiplierProcessor().process(ctx).current_value is None
 
 
+@pytest.mark.parametrize("data", [{}, {0xD3: 3}, {0xD3: None}, {0xE1: None, 0xD3: 3}])
+def test_multiplier_shipping_pair_required_missing_stays_none(data):
+    """009 guard (PR #295 review): the optional-coefficient fallback must
+    never leak into the required path. With the shipping 0x88 E0/E3 pair
+    (const.py:1070-1071: required 0xE1 + optional 0xD3), a missing/None
+    0xE1 keeps returning None however 0xD3 looks — otherwise energy
+    readings could be reported at the wrong scale. Passes pre- and
+    post-fix by design: it guards the fix's required-side semantics."""
+    ctx = _context(
+        5,
+        5,
+        {CONF_MULTIPLIER_OPCODE: 0xE1, CONF_MULTIPLIER_OPTIONAL_OPCODE: 0xD3},
+        coordinator_data=data,
+    )
+    assert MultiplierProcessor().process(ctx).current_value is None
+
+
 # ---------------------------------------------------------------------------
 # S3 — NormalizationProcessor (sensor.py:158-189)
 # Reads context.current_value; CONF_TYPE ("type") selects the branch.

@@ -4,7 +4,7 @@
 > proposal next … confirm that against the spec, then fix it test-first"); the
 > test-first implementation rides in this PR and lands only on review approval.
 > **Created:** 2026-12-17 · **Source:** [008](008-sensor-value-pipeline-tests.md) §4 finding F1
-> **Baseline:** `fix/008-sensor-value-pipeline-tests` @ `8370019` (stacked — see §5)
+> **Baseline:** master `9375cee` (rebased after PR #294 merged as `778cf38` — see §5)
 > **Related:** [008](008-sensor-value-pipeline-tests.md) — the F1 pin this PR updates;
 > [007](007-connector-polling-findings.md) — the findings→fix precedent.
 
@@ -28,26 +28,39 @@ currently gets **no E0/E3 reading at all** — user-facing, not a curiosity.
 Checked against the ECHONET Consortium documents (fetched 2026-12-17):
 
 1. **APPENDIX "Detailed Requirements for ECHONET Device objects", Release R
-   rev.4 (English, 2025-09-26)** — low voltage smart electric energy meter class
-   (0x88), section (4) *Coefficient* (EPC=0xD3):
+   rev.4 (English, dated September 26, 2025)** — Chapter 3, *Low voltage smart
+   electric energy meter* class (0x88) detailed description, **section "(4)
+   Coefficient", printed page label 3-360 (PDF page 415)**, verbatim:
    > "This property indicates the coefficient for converting measured cumulative
    > amount of electric energy and historical data of measured cumulative amount
    > of electric energy to actual usage amounts using a 6-digit decimal notation.
    > **If this property is not implemented, the coefficient shall be treated as 1.**"
 
-   The worked example in the same section states "Coefficient (EPC=0xD3): No
-   implementing of property (=1)" and computes 123456 × 0.01 kWh = 1234.56 kWh
-   from the unit property alone.
-   Source: `…/General/Standard/Release/Release_R/Appendix_Release_R_rev4_E.pdf`
+   Search note: the PDF wraps the sentence mid-phrase — "…the coefficient shall /
+   be treated as 1." spans two raw-text lines (22470–22471 of the
+   `pdftotext -layout` dump), so grepping for "shall be treated as 1" misses it.
+   Reproduce:
+   `pdftotext -layout Appendix_Release_R_rev4_E.pdf - | grep -n -A4 '(4) Coefficient'`
+
+   Same page, worked example under section (3): "Coefficient (EPC=0xD3): No
+   implementing of property (=1)" / "Unit of cumulative electric energy
+   (EPC=0xE1): 0x02 (0.01kWh)" → 123456 × 0.01 kWh = 1234.56 kWh. The same
+   sentence also appears for other meter classes elsewhere in Chapter 3
+   (electric-power-coefficient and voltage-ratio sections, raw lines
+   25443/25480/25490) — standard Consortium wording for unimplemented
+   coefficient properties.
+   Source URL: `https://echonet.jp/wp/wp-content/uploads/pdf/General/Standard/Release/Release_R/Appendix_Release_R_rev4_E.pdf`
    (echonet.jp spec download page → APPENDIX English).
 2. **"Interface Specifications for Application Communication between Smart
    Electric Energy Meters and HEMS Controllers", Ver 1.10 (2023-11-28)** —
-   table legend "◎: mandatory, ○: optional, －: not supported, ●: installation
-   prohibited"; 0xD3 Coefficient is **○ (optional)** while 0xE0/0xE1 are ◎.
-   §3.1.4 lists "0xD3: Coefficient [optional property]", and the Get sequence
-   notes that requesting an unmounted optional property is answered with
-   Get_SNA (no data).
-   Source: `…/General/Standard/AIF/lvsm/lvsm_aif_ver1.10_e.pdf`.
+   Table 2-4 legend "◎: mandatory, ○: optional, －: not supported, ●:
+   installation prohibited" (printed label 2-2); 0xD3 Coefficient row **○
+   (optional)** while 0xE0/0xE1 are ◎ (label 2-3). §3.1.4 "(1) Target
+   properties (low-voltage smart electric energy meter objects)" lists
+   "0xD3: Coefficient [optional property]" (label 3-3), and the Get sequence
+   (label 3-4) notes: "If an unmounted optional property is requested, the
+   relevant property is transmitted via Get_SNA[0x52]" — no data.
+   Source URL: `https://echonet.jp/wp/wp-content/uploads/pdf/General/Standard/AIF/lvsm/lvsm_aif_ver1.10_e.pdf`.
 3. Class naming cross-check: pychonet 2.8.2 `lib/eojx.py:147` —
    `0x88: "Low voltage smart electric energy meter"` (matches const.py's comment).
 
@@ -102,16 +115,24 @@ In `tests/test_sensor_value_pipeline.py` (008's file — the pin lives there):
   `test_multiplier_direct_and_opcode_compose` and
   `test_multiplier_required_missing_short_circuits_before_optional` are
   unchanged — required-opcode semantics do not move.
+- New guard (PR #295 review ask):
+  `test_multiplier_shipping_pair_required_missing_stays_none`, parametrised
+  over `{}`, `{0xD3: 3}`, `{0xD3: None}`, `{0xE1: None, 0xD3: 3}` — with the
+  shipping 0x88 pair (required 0xE1 + optional 0xD3), a missing/None 0xE1
+  returns None however 0xD3 looks, so the optional ×1 fallback can never be
+  read as licence to report energy at the wrong scale. Passes pre- and
+  post-fix by design: it guards the fix's required-side semantics.
 - Red-before-green: the updated pin was run against the unpatched
   `MultiplierProcessor` and shown failing (`assert None == 5`, both params)
   before the fix landed, per the standing test-first convention.
 
-## 5. Stacking
+## 5. Stacking and rebase
 
-The branch is based on `fix/008-sensor-value-pipeline-tests` because the pin
-being updated lives in that PR's new test file. The PR targets that branch; on
-merge of #294 this branch rebases onto master. (Branching from master would
-duplicate or contradict the pin.)
+The branch started stacked on `fix/008-sensor-value-pipeline-tests` because
+the pin being updated lives in that PR's new test file. PR #294 merged
+(`778cf38`); this branch was rebased onto master (`9375cee`, the 008 status-row
+flip) and PR #295 retargeted at master. The README rows were re-resolved during
+the rebase (flipped 008 row + 009 row).
 
 ## 6. Out of scope (recorded, not actioned)
 
@@ -127,6 +148,7 @@ duplicate or contradict the pin.)
 ## 7. Validation checklist
 
 - [ ] Updated pin red against unpatched sensor.py (output in the PR).
+- [ ] Guard test green (passes pre- and post-fix by design).
 - [ ] Green after the fix; full suite green.
 - [ ] black / flake8 hard gate / compileall clean.
 - [ ] Production diff limited to the MultiplierProcessor loop + comment.
