@@ -928,9 +928,25 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
 
         # We call the library update directly with the specific list
         # No 'no_request' logic here because the whole point is a fresh network hit
-        batch_data = await self._instance.update(epcs)
+        try:
+            batch_data = await self._instance.update(epcs)
+        except (TimeoutError, EchonetMaxOpcError):
+            # update() RAISES TimeoutError on a genuine device timeout (it
+            # never returns False), and a device that rejects the batch size
+            # raises EchonetMaxOpcError — left uncaught, both would escape
+            # the background verification task scheduled by
+            # async_set_and_verify as unhandled task exceptions. Degrade
+            # gracefully instead: warn and return {} so the verify() caller's
+            # `if confirmed:` skips the merge. No batch-size adjustment here
+            # — MPC belongs to the regular poll path.
+            _LOGGER.warning("Targeted poll failed for EPCs %s", epcs)
+            return {}
 
         if batch_data is False:
+            # Defensive: unreachable via pychonet 2.8.2 — update() raises
+            # TimeoutError instead of returning False on a genuine timeout
+            # (see the catch above). Kept in case the library contract
+            # changes.
             # We don't necessarily want to raise UpdateFailed here and mark
             # the whole device unavailable just because a targeted sniff failed.
             _LOGGER.warning("Targeted poll failed for EPCs %s", epcs)
