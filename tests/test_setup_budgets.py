@@ -299,13 +299,23 @@ async def test_t6_keyerror_is_the_ip_change_message(
 
 @pytest.mark.asyncio
 async def test_t7_pass2_makes_no_network_io(fake_hass, wire, setup_env, monkeypatch):
-    """014 T7: Pass 2 (:414-439) registers schedulers via
-    async_set_updated_data() without touching the network. The spy records
-    the Wire frame count at each Pass-2 call; it must equal the count after
-    setup completes — no frame is sent during Pass 2."""
-    inst = _instance(HOST)
-    _stub_enumerate(monkeypatch, result=[inst])
-    entry = _make_entry({"host": HOST, "instances": [inst]})
+    """014 T7 (PR #304 review round): Pass 2 (:414-439) registers
+    schedulers via async_set_updated_data() without touching the network.
+    Two instances, and the discovered copies differ from the stored ones
+    (``host_product_code="HW-NEW"``) so both structural mutations are
+    caught — the reviewer's round showed a single-instance, unchanged-echo
+    setup can't see them:
+
+    - dropping ``data=`` from the ``async_update_entry`` write-back
+      (:278-280) goes red on the entry-data assertion;
+    - folding ``async_set_updated_data`` into Pass 1 goes red on the
+      frame-count assertion (a Pass-1 call sees a partial count);
+    - Pass 2 sends no frames — every spy-time frame count equals the
+      count after setup completes."""
+    stored = [_instance(HOST, 1), _instance(HOST, 2)]
+    found = [dict(i, host_product_code="HW-NEW") for i in stored]
+    _stub_enumerate(monkeypatch, result=found)
+    entry = _make_entry({"host": HOST, "instances": stored})
 
     original = ECHONETConnector.async_set_updated_data
     spy = []
@@ -321,15 +331,15 @@ async def test_t7_pass2_makes_no_network_io(fake_hass, wire, setup_env, monkeypa
 
     assert await einit.async_setup_entry(fake_hass, entry) is True
 
-    assert len(spy) == 1
-    connector, data, frames_at_pass2 = spy[0]
-    assert data is connector.data
-    assert frames_at_pass2 == len(wire.frames)  # nothing sent during Pass 2
-    assert frames_at_pass2 > 0  # Pass 1 did the talking
+    assert list(entry.data["instances"]) == found  # discovery written back
+    assert len(spy) == 2
+    # every Pass 1 frame precedes the first Pass 2 call
+    assert {frames for _, _, frames in spy} == {len(wire.frames)}
+    assert len(wire.frames) > 0
+    assert all(data is connector.data for connector, data, _ in spy)
     entries = fake_hass.data[DOMAIN][entry.entry_id]
-    assert len(entries) == 1
-    assert entries[0]["instance"] is inst
-    assert entries[0]["echonetlite"] is connector
+    assert [e["instance"] for e in entries] == found
+    assert [e["echonetlite"] for e in entries] == [c for c, _, _ in spy]
     assert fake_hass.config_entries.forwarded == [einit.PLATFORMS]
 
 

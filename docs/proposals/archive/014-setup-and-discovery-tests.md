@@ -1,16 +1,23 @@
 # Proposal 014: Setup budgets and discovery/config-flow tests (005 D1 + D2)
 
-> **Status:** Proposed — spec and implementation ride together in one PR at
-> the maintainer's direction (2026-12-17), deviating from the two-step
-> proposal-first flow (011 recorded a similar deviation for its merge);
-> review approves both as one unit. Tests-only: the diff touches `docs/` and
-> `tests/` and no production file.
-> **Created:** 2026-12-17 · **Baseline:** master `0d0f718` (post-013)
-> **Source:** [005](005-setup-config-flow-platform-coverage.md) rev 2 review
-> guidance ("D1 then D2 — setup and discovery"), whose open harness decisions
-> this spec resolves.
-> **Related:** [008](archive/008-sensor-value-pipeline-tests.md) and
-> [013](archive/013-options-flow-schema-tests.md) — format precedent
+> **Status:** Implemented — via PR #304, spec and implementation riding
+> together in one PR at the maintainer's direction (2026-12-17),
+> deviating from the two-step proposal-first flow (011 recorded a
+> similar deviation for its merge; the combined flow for tests/docs-only
+> work is now codified in AGENTS.md). Review verdict (PR #304): approve
+> after one T7 fix — the review round strengthened T7 to a two-instance
+> setup (pins the two-pass design and the discovery write-back; the
+> reviewer's two surviving mutations now fail) and added mutation demos
+> (c)/(d) to §9. Tests-only: the diff touches `docs/` and `tests/` and
+> no production file.
+> **Created:** 2026-12-17 · **Rev 2:** 2026-12-17 (PR #304 review round:
+> T7 strengthened, E8 letters aligned to test names, F1/F2 annotated)
+> · **Baseline:** master `0d0f718` (post-013)
+> **Source:** [005](../005-setup-config-flow-platform-coverage.md) rev 2
+> review guidance ("D1 then D2 — setup and discovery"), whose open harness
+> decisions this spec resolves.
+> **Related:** [008](008-sensor-value-pipeline-tests.md) and
+> [013](013-options-flow-schema-tests.md) — format precedent
 > (honest seams, findings report-only, mutation verification);
 > `tests/test_unload_closure.py` (004 F1) — the harness that drove the real
 > `async_setup_entry` offline; `tests/test_discovery_guard.py` (004 F2) — the
@@ -176,15 +183,23 @@ detected during setup of {host}" (`:393-396`).
 
 ### T7 — Pass 2 performs no network I/O and registers schedulers
 
-Successful one-instance setup with a spy wrapping
+Successful **two-instance** setup with a spy wrapping
 `ECHONETConnector.async_set_updated_data` (the HA
-`DataUpdateCoordinator` method) recording `len(wire.frames)` at call time:
+`DataUpdateCoordinator` method) recording `len(wire.frames)` at call time.
+The discovered instances are copies of the stored ones with a
+`host_product_code="HW-NEW"` marker, so the discovery write-back is
+observable — PR #304's review round showed the reviewer's mutations
+(a) fold `async_set_updated_data` into Pass 1 and (b) drop `data=` from
+the write-back both survive a single-instance unchanged-echo setup:
 
-- spy called exactly once, with the connector's own `data` dict;
-- the frame count at the spy call equals the count after setup completes —
-  no frame is sent during Pass 2 (`:414-439`);
+- `entry.data["instances"]` equals the **discovered** list — the
+  write-back (`:266-280`) persisted it (mutation (b) red);
+- spy called exactly once **per instance** (two calls, two coordinators);
+- every recorded frame count equals the count after setup completes —
+  all Pass 1 frames precede the first Pass 2 call and no frame is sent
+  during Pass 2 (`:414-439`; mutation (a) red);
 - `hass.data[DOMAIN][entry_id]` holds `{"instance": ..., "echonetlite": ...}`
-  (`:437-439`);
+  per coordinator in discovery order (`:437-439`);
 - the stub manager recorded `PLATFORMS` forwarding (`:457`).
 
 ### T8 — first entry builds and registers the shared API server
@@ -273,23 +288,26 @@ still ends in `ErrorIpChanged`.
 
 ### E8 — `ConfigFlow.async_step_user` step matrix
 
+Letters match the test names (`test_e8a`…`test_e8e`; PR #304 review
+round aligned the order — (b)/(e) and (c)/(d) were swapped):
+
 - (a) `user_input=None`, no detected hosts → form `step_id="user"`, schema
   defaults `host`/`title` = `WORD_OF_AUTO_DISCOVERY` (`:388-390`, `:395-401`).
-- (b) concrete host → `enumerate_instances` stub returns instances →
-  `async_create_entry` captured with `title`, `data={"host": ...,
-  "instances": [...]}`, `options={"other_mode": "as_off"}` (`:402-412`,
-  `:423-430`); a pre-seeded `_detected_hosts[host]` is popped by
-  `async_step_finish` (`:424-425`) — E9 folded in here.
-- (c) `ErrorConnect` from enumeration → form `step_id="user"`,
-  `errors={"base": "<message>"}` (`:407-408`, `:414-416`).
-- (d) `host=WORD_OF_AUTO_DISCOVERY` with detected hosts seeded →
+- (b) `host=WORD_OF_AUTO_DISCOVERY`, no detected hosts → stubbed
+  `init_discover` called once, still empty → `errors={"base": "not_found"}`,
+  `step_id="user_man"`, empty-string defaults (`:391-394`).
+- (c) `host=WORD_OF_AUTO_DISCOVERY` with detected hosts seeded →
   `init_discover` **not** called (`:376-381` guard), form
   `step_id="user_man"`, defaults `host="10.0.0.5"`,
   `title="Detected DPC"` (manufacturer + product code, `:382-386`); the
   `pop(0)` mutation (`:383`) is contained by the snapshot fixture.
-- (e) `host=WORD_OF_AUTO_DISCOVERY`, no detected hosts → stubbed
-  `init_discover` called once, still empty → `errors={"base": "not_found"}`,
-  `step_id="user_man"`, empty-string defaults (`:391-394`).
+- (d) concrete host → `enumerate_instances` stub returns instances →
+  `async_create_entry` captured with `title`, `data={"host": ...,
+  "instances": [...]}`, `options={"other_mode": "as_off"}` (`:402-412`,
+  `:423-430`); a pre-seeded `_detected_hosts[host]` is popped by
+  `async_step_finish` (`:424-425`) — E9 folded in here.
+- (e) `ErrorConnect` from enumeration → form `step_id="user"`,
+  `errors={"base": "<message>"}` (`:407-408`, `:414-416`).
 
 ## 6. Findings (report-only — no production change in this proposal)
 
@@ -302,14 +320,20 @@ are recorded here and in the PR description, not fixed:
   `0x91 ∉ EOJX_CLASS[1]` in pychonet 2.8.3 (verified: group 1's classes run
   0x30-0x5A), so the 004 F2 guard (`:204-212`) skips any 1-0x91 object as an
   unknown EOC **before** the branch can run. The branch is dead behind the
-  guard. Record-only; whether the adapter's objects live under a different
-  EOC or the guard should exempt it is a question for a future proposal.
+  guard. Record-only; the PR #304 review recommends a dedicated
+  follow-up rather than treating it as dead code to delete — the branch
+  was added for a real device (issue #117), so whether the adapter's
+  objects live under a different EOC or the guard should exempt it is a
+  question for a future proposal (a tracked issue), not silent removal.
 - **F2 — IP-change host rewrite semantics are broader than "the matched
   instance".** `:143-145` — `if old_host or instance.get("uid") == uid:` —
   once *any* instance matches the discovered uid, every *subsequent*
   instance of the entry gets the new host regardless of its own uid, while
   instances *before* the match keep the old host. E6 pins the shipped
   behaviour; whether per-instance uid matching was intended is unknown.
+  The PR #304 review ranks this **low**: an entry covers one host, so
+  its instances should normally share the node uid and the broad rewrite
+  then does no harm.
 - **F3 — `enumerate_instances`' `try/finally` has an empty `finally`**
   (`:108`, `:283-284`). The comment documents intent (never close the
   shared server), but the construct is dead weight — a plain body would
@@ -371,6 +395,15 @@ drift, so re-run the commands rather than trusting the numbers.
       (b) drop the `old_host or` short-circuit at `config_flow.py:143` →
       E6 red (instance C keeps the old host; `test_e6_ip_change_rewrites_entry_and_reloads`
       FAILED — hosts came back `[old, new, old]` instead of `[old, new, new]`).
+      Review-round additions (the reviewer ran them against the original
+      single-instance T7 and both **survived**; the strengthened
+      two-instance T7 catches them, verified red and reverted):
+      (c) fold `async_set_updated_data(echonetlite.data)` into Pass 1
+      (next to `coordinators.append` at `:406`) → T7 red (a Pass-1 call
+      sees a partial frame count);
+      (d) drop `data={"host": host, "instances": instances}` from the
+      write-back `async_update_entry` call (`:278-280`) → T7 red
+      (`entry.data["instances"]` still holds the stored, undiscovered list).
 - [x] Full suite (`.venv/bin/python -m pytest tests -q`) still green —
       409 passed, 1 skipped (hardware-gated `live`).
 - [x] `.venv/bin/black --check tests/ custom_components/` clean (both new

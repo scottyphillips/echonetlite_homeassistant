@@ -4,7 +4,7 @@
 > guidance (below); each area still needs its own spec before implementation —
 > D4's is [008](archive/008-sensor-value-pipeline-tests.md), D3's is
 > [013](archive/013-options-flow-schema-tests.md), D1+D2's is
-> [014](014-setup-and-discovery-tests.md).
+> [014](archive/014-setup-and-discovery-tests.md).
 > **Created:** 2026-12-16 · **Rev 2:** 2026-12-17 (review scoping) ·
 > **Rev 3:** 2026-12-17 (D3 spec'd as 013; stale line refs refreshed against
 > master `615720b`) · **Rev 4:** 2026-12-17 (D1+D2 spec'd as 014) ·
@@ -60,7 +60,8 @@ no network calls. Decide whether the test drives real `async_setup_entry` (heavy
 fake `hass` + platforms) or the helpers only (`_remaining_setup_budget` /
 `_run_with_timeout`, cheap, misses the wiring).
 
-**Decision (rev 4):** spec'd — see [014](014-setup-and-discovery-tests.md)
+**Decision (rev 4):** spec'd and implemented via 014 — see
+[014](archive/014-setup-and-discovery-tests.md)
 (tests-only, T0-T8). Both depths: the helpers are pinned directly (T0) *and*
 the real `async_setup_entry` is driven offline via 004 F1's harness
 (`test_unload_closure.py` pattern); budget exhaustion is forced through
@@ -82,7 +83,8 @@ realistic, needs an async socket fixture in 001), or (b) monkeypatching
 `ECHONETAPIClient.discover`/`get_device_info` (fast, tests the dedup/retry logic only).
 Recommend (b) first, (a) later.
 
-**Decision (rev 4):** spec'd — see [014](014-setup-and-discovery-tests.md)
+**Decision (rev 4):** spec'd and implemented via 014 — see
+[014](archive/014-setup-and-discovery-tests.md)
 (tests-only, E1-E8). Neither option as written: 004 F2's existing harness
 (`test_discovery_guard.py` — real `ECHONETAPIClient` + Wire, only the
 `discover()` UDP round-trip stubbed) is strictly more real than (b) and
