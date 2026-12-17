@@ -3,10 +3,10 @@
 > **Status:** Proposed — directed by the PR #294 review ("F1 deserves its own fix
 > proposal next … confirm that against the spec, then fix it test-first"); the
 > test-first implementation rides in this PR and lands only on review approval.
-> **Created:** 2026-12-17 · **Source:** [008](008-sensor-value-pipeline-tests.md) §4 finding F1
+> **Created:** 2026-12-17 · **Source:** [008](archive/008-sensor-value-pipeline-tests.md) §4 finding F1
 > **Baseline:** master `9375cee` (rebased after PR #294 merged as `778cf38` — see §5)
-> **Related:** [008](008-sensor-value-pipeline-tests.md) — the F1 pin this PR updates;
-> [007](007-connector-polling-findings.md) — the findings→fix precedent.
+> **Related:** [008](archive/008-sensor-value-pipeline-tests.md) — the F1 pin this PR updates;
+> [007](archive/007-connector-polling-findings.md) — the findings→fix precedent.
 
 ---
 
