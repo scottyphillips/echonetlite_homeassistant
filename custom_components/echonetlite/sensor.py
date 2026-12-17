@@ -146,10 +146,14 @@ class MultiplierProcessor(ValueProcessor):
                 m_val = context.coordinator.data.get(multiplier_opcode)
                 if m_val is not None:
                     res *= m_val
-                else:
+                elif key == CONF_MULTIPLIER_OPCODE:
                     # If a required multiplier is missing, we invalidate the value
                     context.current_value = None
                     return context
+                # An optional multiplier that is absent is treated as a
+                # coefficient of 1 (APPENDIX Release R rev.4, Coefficient
+                # EPC=0xD3: "If this property is not implemented, the
+                # coefficient shall be treated as 1").
 
         context.current_value = res
         return context
