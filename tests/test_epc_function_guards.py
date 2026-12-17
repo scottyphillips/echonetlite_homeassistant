@@ -25,7 +25,13 @@ from custom_components.echonetlite.connectors import (
 )
 from custom_components.echonetlite.switch import EchonetSwitch
 from custom_components.echonetlite.switch import async_setup_entry as switch_setup
-from pychonet.lib.epc_functions import DICT_41_ON_OFF, _hh_mm
+from pychonet.lib.epc_functions import (
+    DICT_30_ON_OFF,
+    DICT_30_OPEN_CLOSED,
+    DICT_30_TRUE_FALSE,
+    DICT_41_ON_OFF,
+    _hh_mm,
+)
 
 # EPC of an ElectricVehicleCharger (0x02/0xA1) with a single-element list.
 EVC_SINGLE_ELEM_EPC = 0xC5
@@ -110,6 +116,36 @@ def test_real_device_definitions_do_not_raise():
         for epc_function_data in cls.EPC_FUNCTIONS.values():
             assert regist_as_binary_sensor(epc_function_data) in (True, False)
             assert regist_as_inputs(epc_function_data) in (True, False)
+
+
+# ---------------------------------------------------------------------------
+# proposal 002 P5 — remaining DICT_* / falsy-shape coverage
+# (the 006 tests above cover single-element lists, None, _hh_mm forms,
+# DICT_41_ON_OFF and >2-entry dicts; these are the gaps named in 002 rev 2)
+# ---------------------------------------------------------------------------
+
+
+def test_regist_as_binary_sensor_dict_30_tables():
+    """The three DICT_30_* tables are matched alongside DICT_41_ON_OFF
+    (connectors.py:126-131); each table is distinct, so each entry of the
+    tuple is pinned by its own case."""
+    for table in (DICT_30_ON_OFF, DICT_30_OPEN_CLOSED, DICT_30_TRUE_FALSE):
+        assert regist_as_binary_sensor([_identity, table]) is True
+
+
+def test_regist_as_inputs_single_entry_dict():
+    """[func, {one entry}] must be rejected by the len(dict) > 1 guard
+    (connectors.py:97) — a single-entry label dict is not a switch/select."""
+    assert regist_as_inputs([_identity, {0x41: "On"}]) is False
+
+
+def test_regist_functions_empty_shapes():
+    """{} and [] are falsy and must return False for both dispatchers
+    (only None was covered before)."""
+    assert regist_as_inputs({}) is False
+    assert regist_as_inputs([]) is False
+    assert regist_as_binary_sensor({}) is False
+    assert regist_as_binary_sensor([]) is False
 
 
 # ---------------------------------------------------------------------------
