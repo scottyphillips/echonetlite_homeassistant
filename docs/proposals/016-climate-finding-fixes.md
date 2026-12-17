@@ -25,8 +25,9 @@ tests-only and pinning broken behaviour as "current" was the agreed
 treatment. Three are real bugs with production impact and this proposal
 bundles them:
 
-- **F3** — startup coerces scalar USER_OPTIONS values to `False`, making
-  the `other_mode` / `as_idle` feature dead in production.
+- **F3** — startup coerces scalar USER_OPTIONS values to `False`; an
+  options save re-enables `other_mode` / `as_idle` (the listener stores
+  scalars as-is) but only until the next restart (§2).
 - **F1** — `hvac_mode` can return a raw pychonet decode string instead
   of an `HVACMode`, and `_set_attrs` stores it in `_last_mode`.
 - **F4** — the horizontal swing list falls back to the *vertical*
@@ -34,8 +35,9 @@ bundles them:
   `KeyError`.
 
 **F2 is deliberately out of scope** (§3). F1 and F3 interact (F1's
-`_last_mode` half only becomes reachable through the `as_idle` path
-once F3 lands), so one bundled proposal keeps the fix ordering coherent.
+`_last_mode` half only becomes load-bearing through the `as_idle` path
+once F3 lands — the landing-order consequence is an open question in
+§6), so one bundled proposal keeps them together.
 
 Per AGENTS.md, production changes need an approved proposal first — this
 PR is docs-only; the implementation follows as a separate test-first PR.
@@ -62,11 +64,24 @@ else:
 the loop turns into `False` — and the `as_idle` branches in
 `climate.py:193-195` (`hvac_mode`) and `climate.py:227-228`
 (`hvac_action`) compare against `"as_idle"`, so they are unreachable
-from any config entry. The feature is dead in production.
+from any config entry.
+
+A second application site exists: `update_listener`
+(`__init__.py:471-498`, registered at `:182`) applies the same
+USER_OPTIONS loop on every options save, but its non-list branch
+stores the scalar **as-is** — no coercion, no validation. So the
+feature is not dead everywhere: `as_idle` is dead at startup and after
+every reload (the connectors loop), and works only after an options
+save — until the next restart.
 
 **Fix:** mark the scalar entry explicitly in `USER_OPTIONS`
 (`const.py:1460-1477`) — add `"scalar": True` to the `ENL_HVAC_MODE`
-entry — and branch on it in the connectors loop:
+entry — and extract **one shared helper** that applies the schema to
+an entry value, called from **both** application sites: the connectors
+startup loop (`connectors.py:309-315`) and `update_listener`
+(`__init__.py:474-498`). The two sites disagree today (startup coerces
+to `False`, the listener stores as-is); the helper makes them agree,
+validated:
 
 - scalar entry: store the value only when it is one of
   `HVAC_MODE_OPTIONS` keys (`const.py:1456` — `{"as_off", "as_idle"}`);
@@ -84,6 +99,18 @@ No regression expected for existing behaviour: today `False` and the
 stored `"as_off"` compare equal against `== "as_idle"` (both take the
 OFF branch); the fix only makes `"as_idle"` survive.
 
+Truthiness note: the only readers of `_user_options[ENL_HVAC_MODE]`
+are the two `== "as_idle"` comparisons (`climate.py:193`, `:227`), so
+storing `"as_off"` instead of `False` is safe there. The one other
+reader is `select.py:119-121` (`_user_options[epc_code] is not False`
+→ `_attr_options = ...`), and `SELECT_USING_USER_OPTIONS["0x1-0x30"]`
+lists `ENL_HVAC_MODE` (`select.py:72-79`) — a stored string would land
+in `_attr_options`. Currently unreachable: `ENL_HVAC_MODE` is in
+`NON_SETUP_SINGLE_ENTITY` for 0x01/0x30 (`const.py:1347-1350`), so no
+select entity is ever set up for 0xB0 — but `update_listener`'s as-is
+storage already exposes this today after an options save. Latent trap
+if that exclusion ever changes.
+
 ### F1 — unknown 0xB0 byte leaks a raw string out of `hvac_mode`
 
 **Current** (`climate.py:183-199`): pychonet decodes a 0xB0 byte outside
@@ -92,27 +119,40 @@ OFF branch); the fix only makes `"as_idle"` survive.
 returns it verbatim — an `HVACMode`-typed property yielding a raw
 string the HA UI cannot map. `hvac_action` handles the same input
 safely (warning + `HVACAction.IDLE`, `climate.py:231-233`) — no type
-violation there, unchanged by this fix. `_set_attrs` (`climate.py:312`
--`324`) excludes only `"auto"`/`"other"` (`:323`), so it also stores
+violation there; its logging policy is brought in line below (return
+value unchanged). `_set_attrs` (`climate.py:312-324`) excludes only
+`"auto"`/`"other"` (`:323`), so it also stores
 `'Invalid setting'` in `_last_mode` — which the `as_idle` path would
 return verbatim once F3 lands.
 
 **Fix:** validate against the `HVACMode` enum values in both places:
 
-- `hvac_mode` else-branch: `cool`/`heat`/`dry`/`fan_only` (the decoded
-  values that are valid `HVACMode` strings — `HVACMode` is a StrEnum)
-  return as-is; anything else → `_LOGGER.warning` + `HVACMode.OFF`.
-  (`"auto"` and `"other"` never reach the else — handled above.) OFF
-  is the safe mapping: the device is reporting a mode we cannot
-  represent, and showing OFF lets the user re-assert a known mode.
-  Alternative considered: IDLE-consistent mapping to match
-  `hvac_action`'s unknown branch — rejected because `hvac_mode` must
-  return a member of `hvac_modes`, and OFF is the only universally
-  available one.
-- `_set_attrs`: add the same membership guard alongside the existing
-  `("auto", "other")` exclusion, so `_last_mode` only ever holds valid
-  `HVACMode` values. Correct standalone; load-bearing once F3 makes the
-  `as_idle` return path live.
+- `hvac_mode` else-branch: the decoded values that are valid
+  `HVACMode` strings (`HVACMode` is a StrEnum) return as-is —
+  `cool`/`heat`/`dry`/`fan_only` **and `off`**: pychonet's table maps
+  0xFF → `'off'` (`HomeAirConditioner.py:39-48`), a legitimate decode
+  that must be accepted silently. Anything else → warning (policy
+  below) + `HVACMode.OFF`. (`"auto"` and `"other"` never reach the
+  else — handled above.) OFF is the safe mapping: the device is
+  reporting a mode we cannot represent, and showing OFF lets the user
+  re-assert a known mode. Alternative considered: IDLE-consistent
+  mapping to match `hvac_action`'s unknown branch — rejected because
+  `hvac_mode` must return a member of `hvac_modes`, and OFF is the
+  only universally available one.
+- `_set_attrs`: add the same membership guard (including the silent
+  `'off'` acceptance) alongside the existing `("auto", "other")`
+  exclusion, so `_last_mode` only ever holds valid `HVACMode` values.
+  Correct standalone; load-bearing once F3 makes the `as_idle` return
+  path live.
+- Logging policy: `hvac_mode` is read on every state write, so a
+  device persistently reporting an unknown byte would log a warning on
+  every poll. Warn **once per distinct unknown value**, then log at
+  debug. The seen-set lives on the entity instance and is shared by
+  the `hvac_mode` guard and `hvac_action`'s existing unknown branch
+  (`climate.py:231-233`), so a persistently unknown byte produces at
+  most one warning per value per entity — `hvac_action`'s warning is
+  brought in line with the same policy (its IDLE return and value set
+  are unchanged).
 
 ### F4 — horizontal swing list falls back to the vertical option
 
@@ -166,20 +206,35 @@ per AGENTS.md.
   - flip 015 T3's as_idle case to go through the config entry instead
     of setting `_user_options` directly — 015 §4 noted the direct-set
     was a workaround for F3.
+  - update_listener path: an invalid scalar saved via the listener
+    (stored as-is today, `__init__.py:495-498`) must now fall back to
+    `False` like startup, and a valid `"as_idle"` must survive. No
+    existing test calls `update_listener()` directly; reuse the real
+    `ConfigEntry` harness pattern (tests/test_setup_budgets.py:71,
+    tests/test_unload_closure.py:57) with `make_connector`.
 - **F1** (`tests/test_climate_traits.py`): flip 015's pin
   (`test_finding_unknown_mode_byte`) — `hvac_mode` now returns
-  `HVACMode.OFF` + warning; `_last_mode` keeps the last valid mode.
-  New: unknown byte while heating under `as_idle` → `hvac_mode`
-  returns the last valid mode, never `'Invalid setting'` (exercises
-  the `_set_attrs` guard through the F3 path).
+  `HVACMode.OFF` + one warning (a second poll of the same value logs
+  at debug); `_last_mode` keeps the last valid mode. New — the
+  `_set_attrs` guard test, in three steps (an unknown byte alone
+  cannot reach the `as_idle` path: it takes `hvac_mode`'s else-branch
+  and returns OFF): wire.mode = `0x43` (heat) + `_set_attrs()`; then
+  `0x50` (unknown) + `_set_attrs()`; then `0x40` (`'other'`) with
+  `as_idle` → `hvac_mode == HVACMode.HEAT`, never `'Invalid setting'`.
+  `as_idle` is set on `_user_options` directly so the test is red →
+  green under either landing order (§6).
 - **F4** (`tests/test_climate_traits.py`): new test — 0xA5 settable,
-  `ha_ui_swing=["upper", "central"]`, no `swing_horiz` → the horizontal
-  list contains no vertical positions; setting a horizontal mode never
-  raises.
+  `ha_ui_swing=["upper", "central"]`, no `swing_horiz`. No existing
+  test depends on the fallback, so this is the only guard: assert the
+  KeyError path directly — the horizontal list contains no vertical
+  positions, and `async_set_swing_horizontal_mode("upper")` (a
+  vertical position) does not raise. Red pre-fix (the fallback list
+  yields `KeyError: 'upper'`), green post-fix.
 - **Mutation demos** (executed, results recorded, reverted): (a) revert
-  the F3 scalar branch → startup test red; (b) drop the F1 membership
-  guard in `hvac_mode` → flipped pin red; (c) restore the F4 `elif` →
-  F4 test red.
+  the F3 scalar branch (shared helper, both sites) → startup /
+  listener tests red; (b) drop the F1 membership guard in `hvac_mode`
+  and/or `_set_attrs` → flipped pin / three-step test red; (c) restore
+  the F4 `elif` → F4 test red.
 
 ## 5. Validation checklist (implementation PR)
 
@@ -195,8 +250,18 @@ per AGENTS.md.
 ## 6. Landing notes
 
 Proposal-first: this PR carries the spec only. After review approval the
-implementation lands as a separate test-first PR (§4 order: F3 → F1 →
-F4, so each fix's guards can ride the previous one's plumbing — F1's
-`_last_mode` guard is load-bearing only once F3 makes `as_idle` live).
+implementation lands as a separate test-first PR.
+
+**Open question for the maintainer (PR #306 review): landing order.**
+F3 before F1 opens a window where `as_idle` is live but the `_last_mode`
+validity guard has not landed — a device reporting an unknown byte
+between the two merges could have `'Invalid setting'` returned through
+the `as_idle` path. The F1 fix is independent of F3 (the guard is
+correct standalone). Two options: (a) reorder to F1 → F3 → F4; or
+(b) keep F3 → F1 → F4 and state explicitly that no release/tag is cut
+between the two PRs. Record the maintainer's choice here before
+implementation starts. (§4's F1 guard test sets `as_idle` directly on
+`_user_options`, so it is red → green under either order.)
+
 On merge: flip this row to Implemented, and add the pointer to 005's
 rev-5 paragraph (findings "directed fix-proposal candidates" → 016).
