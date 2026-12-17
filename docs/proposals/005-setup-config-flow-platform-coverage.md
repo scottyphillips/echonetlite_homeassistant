@@ -2,8 +2,11 @@
 
 > **Status:** Proposed — direction-level only. Rev 2 records the review scoping
 > guidance (below); each area still needs its own spec before implementation —
-> D4's is [008](archive/008-sensor-value-pipeline-tests.md).
-> **Created:** 2026-12-16 · **Rev 2:** 2026-12-17 (review scoping) · **Source:** December 2026 codebase review session
+> D4's is [008](archive/008-sensor-value-pipeline-tests.md), D3's is
+> [013](013-options-flow-schema-tests.md).
+> **Created:** 2026-12-16 · **Rev 2:** 2026-12-17 (review scoping) ·
+> **Rev 3:** 2026-12-17 (D3 spec'd as 013; stale line refs refreshed against
+> master `615720b`) · **Source:** December 2026 codebase review session
 > **Related:** [001](archive/001-test-foundation.md) fixtures; [003](archive/003-connector-polling-tests.md)
 > covers the connector internals this proposal deliberately excludes.
 
@@ -18,9 +21,9 @@ proposal as a block**, in this order:
    affects the readings users see and requires almost no faking."
    → spec: [008](archive/008-sensor-value-pipeline-tests.md).
 2. **D3 — options flow schema** next: also cheap. Keep it **tests-only** —
-   the style findings (misplaced docstring at `config_flow.py:341`,
-   `str.strip(x)` at `:180`) are deferred out of D3 so the batch stays
-   tests-only.
+   the style findings (misplaced docstring at `config_flow.py:372`,
+   `str.strip(x)` at `:182` — rev 3 refresh) are deferred out of D3 so the
+   batch stays tests-only.
 3. **D1 then D2 — setup and discovery**: these need more decisions about
    what to fake before they can be spec'd.
 4. **D5 — climate** last: the biggest job. Keep the `async_add_devices`
@@ -70,7 +73,9 @@ realistic, needs an async socket fixture in 001), or (b) monkeypatching
 `ECHONETAPIClient.discover`/`get_device_info` (fast, tests the dedup/retry logic only).
 Recommend (b) first, (a) later.
 
-## D3 — OptionsFlowHandler schemas (`config_flow.py:420-597`)
+## D3 — OptionsFlowHandler schemas (`config_flow.py:446-650` — rev 3 refresh;
+the original `:420-597` range predates the 010/004 merges and missed
+`async_step_misc` at `:630-650`)
 
 **What it does:** builds the options form per device class (HVAC / air cleaner / misc),
 including the conditional step schema and default values (`STEP_USER_DATA_SCHEMA`
@@ -81,11 +86,15 @@ tests with high regression value (a broken schema bricks the options UI).
 
 **Direction / decision needed:** minimal — instantiate `OptionsFlowHandler` with a fake
 `ConfigEntry`, call the schema builders, assert field sets/defaults. Decide whether the
-misplaced docstring at `:341` and `str.strip(x)` at `:180` (style findings from the
-review) are fixed here or deferred to a sweep.
+misplaced docstring at `:372` and `str.strip(x)` at `:182` (style findings from the
+review; rev 3 refresh) are fixed here or deferred to a sweep.
 
-**Decision (rev 2):** tests-only — the style fixes at `:341`/`:180` are
+**Decision (rev 2):** tests-only — the style fixes at `:372`/`:182` are
 deferred out of this area so its spec stays tests-only.
+
+**Decision (rev 3):** spec'd — see [013](013-options-flow-schema-tests.md)
+(tests-only, T1-T6, findings F1-F6 report-only; 013 rev 2 per the PR #302
+review round).
 
 ## D4 — Sensor value pipeline (`sensor.py:96-230`, `EchonetSensor` at `:433+`)
 
