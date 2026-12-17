@@ -76,6 +76,23 @@ def test_build_unique_id_legacy_uid_with_suffix(falsy_uidi):
     assert EchonetEntity._build_unique_id(stub, "0xE0") == expected
 
 
+def test_build_unique_id_integer_suffix_renders_decimal():
+    """The real call sites pass an int EPC code (binary_sensor.py:248,
+    sensor.py:451, switch.py:197, number.py:68, select.py:124, time.py:71
+    call _build_unique_id(self._op_code/_code)). Expected strings
+    are literals on purpose: building them the same way the code does would
+    hide a format change (PR #293 review — a hex-rendering mutation of the
+    int suffix went unnoticed until this pin; it would orphan entities)."""
+    assert (
+        EchonetEntity._build_unique_id(_uid_stub(uidi="modern-uidi"), 0xE0)
+        == "modern-uidi-224"
+    )
+    assert (
+        EchonetEntity._build_unique_id(_uid_stub(uidi=None), 0xE0)
+        == "test-uid-1-48-1-224"
+    )
+
+
 def test_build_final_unique_id_no_extra_suffixes():
     stub = _uid_stub()
     assert EchonetEntity._build_final_unique_id(stub, "base") == "base"
