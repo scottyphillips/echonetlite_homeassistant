@@ -275,7 +275,10 @@ per AGENTS.md.
   the F3 scalar branch (shared helper, both sites) → startup /
   listener tests red; (b) drop the F1 membership guard in `hvac_mode`
   and/or `_set_attrs` → flipped pin / three-step test red; (c) restore
-  the F4 `elif` → F4 test red.
+  the F4 `elif` → F4 test red; (d) drop `"off"` from the `_set_attrs`
+  exclusion or remove `hvac_action`'s `elif mode == "off"` branch →
+  the new `'off'` test red (backs the recording decision and the
+  silent-OFF mapping with a real guard).
 
 ## 5. Validation checklist (implementation PR)
 
@@ -283,7 +286,7 @@ per AGENTS.md.
 - [ ] `.venv/bin/black --check tests/ custom_components/` — clean.
 - [ ] `flake8 custom_components tests --count --select=E9,F63,F7,F82` — 0.
 - [ ] `python -m compileall -q custom_components tests` — clean.
-- [ ] Three mutation demos run and reverted; results recorded in §4.
+- [ ] Four mutation demos run and reverted; results recorded in §4.
 - [ ] 015's flipped pins/T3 case updated in place (the archived 015
       doc stays as the historical record; its §6 findings now point
       here via the README row).
