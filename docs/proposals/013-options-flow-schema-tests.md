@@ -68,6 +68,11 @@ pychonet by name (`HomeAirConditioner.py:94-99`: `ENL_FANSPEED=0xA0`,
   installed HA/voluptuous while drafting this spec), so call it when
   callable. Defaults are additionally asserted behaviourally via
   `schema({})`; `Coerce`/`Range` behaviour via direct validator calls.
+- **`cv.multi_select` returns the validator callable, not a selector
+  instance** (implementation note, PR `fix/013-options-flow-schema-tests`):
+  selector options are probed behaviourally — each expected key validates,
+  each rejected key raises `Invalid`. (`SelectSelector` instances for
+  `other_mode` do expose `.config["options"]`.)
 - No Wire, no `hass`, no monkeypatching of the production option tables. The
   conftest autouse frame-helper fixture still runs (harmless, as in 002/008).
   The whole harness was prototyped outside the repo at draft time: real
@@ -99,8 +104,8 @@ Entry: one instance `eojgc=0x01`, `eojcc=0x30`,
   opcodes present, minus the pop-list (`auto`, `non-auto`, `auto-horiz`,
   `not-used`, `horiz`, `vert-horiz`) because `ENL_AIR_VERT` ∈ setmap →
   remaining `{vert, auto-vert, upper, upper-central, central, lower-central,
-  lower}`; default = all remaining keys; the selector's options exclude the
-  popped keys.
+  lower}`; default = all remaining keys; the selector rejects the popped
+  keys (probed behaviourally — see harness note).
 - Temp defaults from `DEFAULT_CLIMATE_TEMPERATURES`: `min_temp_heat=16`,
   `max_temp_heat=30`, `min_temp_cool=18`, `max_temp_cool=27`,
   `min_temp_auto=16`, `max_temp_auto=30`; all six `vol.Required`.
@@ -124,7 +129,9 @@ fields, **no** `ha_ui_swing`; temps, `other_mode` and misc still present
 but the pop-list block (`:501-510`) is skipped (`ENL_AIR_VERT` ∉ setmap):
 `ha_ui_swing` default = **all 8 merged keys** — `{vert, horiz, vert-horiz,
 not-used, auto, non-auto, auto-vert, auto-horiz}` survive, including the
-ones the T1 pop-list removes (verified).
+ones the T1 pop-list removes (verified). Selector behaviour: all 8
+validate; an out-of-set key (the vertical-airflow `upper`) raises
+`Invalid`.
 
 ### T3 — AirCleaner branch
 
