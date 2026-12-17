@@ -39,18 +39,25 @@ from custom_components.echonetlite.sensor import (
 
 
 def _context(
-    raw_value, current_value, attributes=None, coordinator_data=None, op_code=0xE0
+    raw_value,
+    current_value,
+    attributes=None,
+    coordinator_data=None,
+    get_map=None,
+    op_code=0xE0,
 ):
     """A ProcessingContext shaped like get_attr_native_value builds it
-    (sensor.py:506-512): raw and current both start from the coordinator
+    (sensor.py:537-543): raw and current both start from the coordinator
     payload. The coordinator is a plain stand-in — only MultiplierProcessor
-    touches it (``.data``)."""
+    touches it (``.data`` and ``._getPropertyMap``; the get map defaults to
+    empty, i.e. nothing implemented)."""
     return ProcessingContext(
         raw_value=raw_value,
         current_value=current_value,
         attributes={} if attributes is None else attributes,
         coordinator=SimpleNamespace(
-            data={} if coordinator_data is None else coordinator_data
+            data={} if coordinator_data is None else coordinator_data,
+            _getPropertyMap=[] if get_map is None else get_map,
         ),
         op_code=op_code,
     )
@@ -131,8 +138,9 @@ def test_extraction_without_keys_passes_current_through():
 
 
 # ---------------------------------------------------------------------------
-# S2 — MultiplierProcessor (sensor.py:127-155)
-# Reads context.current_value and context.coordinator.data.
+# S2 — MultiplierProcessor (sensor.py:137-176)
+# Reads context.current_value, context.coordinator.data and — since 009
+# review round 3 — context.coordinator._getPropertyMap.
 # ---------------------------------------------------------------------------
 
 
@@ -149,7 +157,7 @@ def test_multiplier_direct_int_is_exact():
 
 @pytest.mark.parametrize("value", ["5", None, [1, 2], {"a": 1}])
 def test_multiplier_non_numeric_passes_through(value):
-    # isinstance(val, (int, float)) gate (sensor.py:132-133): non-numerics
+    # isinstance(val, (int, float)) gate (sensor.py:142-143): non-numerics
     # are returned untouched even with multipliers configured.
     ctx = _context(
         value,
@@ -167,7 +175,7 @@ def test_multiplier_opcode_present_scales():
 
 @pytest.mark.parametrize("data", [{}, {0xE1: None}])
 def test_multiplier_required_opcode_missing_or_none_invalidates(data):
-    # sensor.py:146-152: a required multiplier that is absent — or present
+    # sensor.py:159-169: a required multiplier that is absent — or present
     # but None — nulls the reading.
     ctx = _context(5, 5, {CONF_MULTIPLIER_OPCODE: 0xE1}, coordinator_data=data)
     assert MultiplierProcessor().process(ctx).current_value is None
@@ -182,9 +190,31 @@ def test_multiplier_optional_opcode_missing_is_treated_as_one(data):
     meter pairs 0xE1 (required) with 0xD3 (optional) — const.py:1070-1071,
     1080-1081 — so meters without 0xD3 must still report their E0/E3 energy
     readings. 008 §5.2 anticipated this pin being consciously updated by
-    the fix."""
+    the fix. The stub's default empty get map keeps this the "not
+    implemented" case — the companion pin below covers "implemented but
+    not received"."""
     ctx = _context(5, 5, {CONF_MULTIPLIER_OPTIONAL_OPCODE: 0xD3}, coordinator_data=data)
     assert MultiplierProcessor().process(ctx).current_value == 5
+
+
+@pytest.mark.parametrize("data", [{}, {0xD3: None}])
+def test_multiplier_optional_opcode_in_get_map_missing_invalidates(data):
+    """009 review round 3 (PR #295): "not implemented" and "not received"
+    are not the same. The spec's coefficient-1 fallback covers a property
+    the meter does not implement; when 0xD3 is in the coordinator's get
+    map the meter implements it, so an absent value means the read failed
+    or was incomplete. Falling back to ×1 there would report energy 10×
+    low (say, for a coefficient of 10) and jump when 0xD3 finally
+    arrives — a spike in Home Assistant's long-term statistics. Invalidate
+    instead."""
+    ctx = _context(
+        5,
+        5,
+        {CONF_MULTIPLIER_OPTIONAL_OPCODE: 0xD3},
+        coordinator_data=data,
+        get_map=[0xD3],
+    )
+    assert MultiplierProcessor().process(ctx).current_value is None
 
 
 def test_multiplier_optional_opcode_present_scales():
@@ -205,7 +235,7 @@ def test_multiplier_direct_and_opcode_compose():
 
 
 def test_multiplier_required_missing_short_circuits_before_optional():
-    # The loop returns on the first missing key (sensor.py:149-152), so the
+    # The loop returns on the first missing key (sensor.py:159-169), so the
     # optional opcode is never consulted when the required one is missing.
     ctx = _context(
         5,
@@ -375,7 +405,7 @@ def test_icon_without_positive_key_untouched():
 
 
 # ---------------------------------------------------------------------------
-# S5 — Pipeline composition: the real get_attr_native_value (sensor.py:496-526)
+# S5 — Pipeline composition: the real get_attr_native_value (sensor.py:527-557)
 # driven unbound on a minimal stub, as P4 did for the unique-id builders
 # (test_pure_functions.py:41-56). No entity is constructed; the stub carries
 # exactly what the method touches: _op_code, _sensor_attributes and
@@ -385,11 +415,14 @@ def test_icon_without_positive_key_untouched():
 
 def _sensor_stub(data, attributes, op_code=0xE0):
     """Minimal offline stand-in: get_attr_native_value only touches
-    self._op_code, self._sensor_attributes and self.coordinator.data."""
+    self._op_code, self._sensor_attributes and self.coordinator.data /
+    ._getPropertyMap (the latter is never reached by these tests — no
+    opcode multiplier configured — but the stub mirrors the real
+    coordinator's shape)."""
     return SimpleNamespace(
         _op_code=op_code,
         _sensor_attributes=attributes,
-        coordinator=SimpleNamespace(data=data),
+        coordinator=SimpleNamespace(data=data, _getPropertyMap=[]),
     )
 
 
@@ -416,7 +449,7 @@ def test_pipeline_sentinel_is_normalised_after_extraction():
 
 
 def test_pipeline_missing_op_code_returns_none():
-    # The real guard at sensor.py:502-503 — never reachable through a
+    # The real guard at sensor.py:533-534 — never reachable through a
     # local copy of the stage list (PR #294 review).
     stub = _sensor_stub({}, {CONF_TYPE: SensorDeviceClass.TEMPERATURE})
     assert EchonetSensor.get_attr_native_value(stub) is None
