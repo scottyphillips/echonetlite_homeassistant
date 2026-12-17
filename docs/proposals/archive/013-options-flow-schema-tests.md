@@ -1,16 +1,19 @@
 # Proposal 013: Options flow schema tests (005 D3)
 
-> **Status:** Approved — review complete via PR #302 (merge `3adc294`,
-> 2026-12-17); implementation queued. Tests-only spec, no production change.
+> **Status:** Implemented — merged via PR #303 (merge `6c35018`,
+> 2026-12-17): 14 tests (T1-T6 + T2b) in `tests/test_options_flow_schema.py`,
+> tests-only at merge; suite 382 passed / 1 skipped.
 > **Created:** 2026-12-17 · **Rev 2:** 2026-12-17 (PR #302 review round: F4
 > corrected — 0xB0 is the normal HVAC path, not an edge case; F6 added
 > report-only and deliberately not pinned; T1/T2b/T5 widened; probatio
-> import-order note) · **Source:** [005](005-setup-config-flow-platform-coverage.md)
+> import-order note) · **Rev 3:** 2026-12-17 (implementation note:
+> `cv.multi_select` probed behaviourally; PR #303) ·
+> **Source:** [005](../005-setup-config-flow-platform-coverage.md)
 > rev 2 review guidance ("D3 … tests-only", style fixes deferred)
 > **Baseline:** master `615720b`
-> **Related:** [008](archive/008-sensor-value-pipeline-tests.md) — the D4 spec this
+> **Related:** [008](008-sensor-value-pipeline-tests.md) — the D4 spec this
 > mirrors in format (honest seams, mutation verification, findings report-only);
-> [002](archive/002-pure-function-tests.md) — precedent for a tests-only pinning
+> [002](002-pure-function-tests.md) — precedent for a tests-only pinning
 > batch.
 
 ---

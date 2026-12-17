@@ -3,7 +3,7 @@
 > **Status:** Proposed — direction-level only. Rev 2 records the review scoping
 > guidance (below); each area still needs its own spec before implementation —
 > D4's is [008](archive/008-sensor-value-pipeline-tests.md), D3's is
-> [013](013-options-flow-schema-tests.md).
+> [013](archive/013-options-flow-schema-tests.md).
 > **Created:** 2026-12-16 · **Rev 2:** 2026-12-17 (review scoping) ·
 > **Rev 3:** 2026-12-17 (D3 spec'd as 013; stale line refs refreshed against
 > master `615720b`) · **Source:** December 2026 codebase review session
@@ -92,7 +92,7 @@ review; rev 3 refresh) are fixed here or deferred to a sweep.
 **Decision (rev 2):** tests-only — the style fixes at `:372`/`:182` are
 deferred out of this area so its spec stays tests-only.
 
-**Decision (rev 3):** spec'd — see [013](013-options-flow-schema-tests.md)
+**Decision (rev 3):** spec'd — see [013](archive/013-options-flow-schema-tests.md)
 (tests-only, T1-T6, findings F1-F6 report-only; 013 rev 2 per the PR #302
 review round).
 
