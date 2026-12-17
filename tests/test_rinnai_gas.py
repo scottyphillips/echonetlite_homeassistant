@@ -1,8 +1,17 @@
-"""Regression tests for the Rinnai gas meter's cumulative reading."""
+"""Regression tests for the Rinnai gas meter's cumulative reading.
+
+Aligned with the shared fixture convention (proposal 011 F3): the
+connector is a real ECHONETConnector built by conftest's make_connector
+over the Rinnai gas Wire profile (indirect parametrisation — the
+conftest-sanctioned device selection). Readings are injected through the
+coordinator to keep the state-machine tests deterministic. The
+entity-platform + restore_state bootstrap (prepare_registries) and the
+Recorder stubs stay file-local — no shared counterpart exists (008 S5
+and 010 B1-B3 likewise avoid the platform machinery).
+"""
 
 import logging
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from homeassistant.components import recorder
@@ -13,24 +22,25 @@ from homeassistant.const import STATE_UNAVAILABLE, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry, entity_registry, restore_state
 from homeassistant.helpers.entity_platform import EntityPlatform
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from pychonet.GasMeter import GasMeter
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from sqlalchemy.exc import SQLAlchemyError
 
 from custom_components.echonetlite import sensor
-from custom_components.echonetlite.const import DOMAIN, ENL_OP_CODES
+from custom_components.echonetlite.const import DOMAIN
+from helpers import RINNAI_GAS_METER
 
 EPC = 0xE0
 ENTITY_ID = "sensor.rinnai_gas"
 
 
-async def start_hass(tmp_path):
-    """Start Home Assistant with the registries that its bootstrap would load.
+async def prepare_registries(hass):
+    """Load the registries the entity-platform lifecycle needs.
 
     Restore state waits for the entity registry, and adding an entity needs
-    the device registry and config entries.
+    the device registry and config entries. Runs on top of the shared
+    fake_hass so each test has exactly one HA instance (proposal 011 F3);
+    the two-phase disk tests call it again on their second instance.
     """
-    hass = HomeAssistant(str(tmp_path))
     hass.config_entries = ConfigEntries(hass, {})
     await hass.config_entries.async_initialize()
     # Home Assistant 2026.12 creates the device registry separately from
@@ -42,36 +52,39 @@ async def start_hass(tmp_path):
     return hass
 
 
-async def make_meter(hass, monkeypatch, liters, manufacturer="Rinnai"):
-    """Set up the gas entity using the sensor platform's normal entry point."""
-    coordinator = DataUpdateCoordinator(
-        hass, logging.getLogger(__name__), config_entry=None, name="gas meter"
+async def make_meter(
+    monkeypatch, make_connector, liters, manufacturer="Rinnai", hass=None
+):
+    """Set up the gas entity using the sensor platform's normal entry point.
+
+    The connector is a real ECHONETConnector built by the shared
+    make_connector fixture over the gas Wire (proposal 011 F3); readings
+    are injected through the coordinator (variant (a)) to keep the
+    state-machine tests deterministic. Pass ``hass`` to run the platform
+    lifecycle on an instance other than the connector's (the two-phase
+    disk tests).
+    """
+    connector = make_connector(
+        eojgc=0x02,
+        eojcc=0x82,
+        manufacturer=manufacturer,
+        ntfmap=[],
+        getmap=[EPC],
+        setmap=[],
+        uidi="test-meter",
     )
-    host = "meter.invalid"
-    coordinator._api = SimpleNamespace(
-        _state={host: {"instances": {0x02: {0x82: {1: {}}}}}}
+    await connector.startup()
+    connector.async_set_updated_data({EPC: liters})
+    if hass is None:
+        hass = connector.hass
+    config = connector._entry
+    entries = hass.data.setdefault(DOMAIN, {}).setdefault(config.entry_id, [])
+    entries.append(
+        {
+            "echonetlite": connector,
+            "instance": {"eojgc": 0x02, "eojcc": 0x82, "setmap": []},
+        }
     )
-    coordinator._instance = GasMeter(host, coordinator._api)
-    coordinator._name = None
-    coordinator._eojgc = 0x02
-    coordinator._eojcc = 0x82
-    coordinator._uidi = "test-meter"
-    coordinator._manufacturer = manufacturer
-    coordinator.is_sharp_air_cleaner = False
-    coordinator._getPropertyMap = [EPC]
-    coordinator._update_flags_full_list = [EPC]
-    coordinator._user_options = {}
-    coordinator._enl_op_codes = ENL_OP_CODES[0x02][0x82]
-    coordinator.async_set_updated_data({EPC: liters})
-    config = SimpleNamespace(entry_id="test", title="Hot water heater")
-    hass.data[DOMAIN] = {
-        config.entry_id: [
-            {
-                "echonetlite": coordinator,
-                "instance": {"eojgc": 0x02, "eojcc": 0x82, "setmap": []},
-            }
-        ]
-    }
     platform = EntityPlatform(
         hass=hass,
         logger=logging.getLogger(__name__),
@@ -92,49 +105,57 @@ async def make_meter(hass, monkeypatch, liters, manufacturer="Rinnai"):
     entity.entity_id = ENTITY_ID
     entity.add_to_platform_start(hass, platform, None)
     await entity.add_to_platform_finish()
-    return entity, coordinator
+    return entity, connector
 
 
 @pytest.mark.asyncio
-async def test_reconnect_does_not_add_lifetime_total(tmp_path, monkeypatch):
-    hass = await start_hass(tmp_path)
-    try:
-        entity, coordinator = await make_meter(hass, monkeypatch, 700_000)
-        assert isinstance(entity, sensor.RinnaiGasSensor)
-        assert entity.unique_id == f"test-meter-{EPC}"
-        assert entity.state_class == SensorStateClass.TOTAL_INCREASING
-        assert entity.native_unit_of_measurement == UnitOfVolume.CUBIC_METERS
-        assert entity.native_value == 700
+@pytest.mark.parametrize("wire", [RINNAI_GAS_METER], indirect=True)
+async def test_reconnect_does_not_add_lifetime_total(
+    fake_hass, monkeypatch, make_connector, wire
+):
+    hass = await prepare_registries(fake_hass)
+    entity, coordinator = await make_meter(monkeypatch, make_connector, 700_000)
+    assert isinstance(entity, sensor.RinnaiGasSensor)
+    assert entity.unique_id == f"test-meter-{EPC}"
+    assert entity.state_class == SensorStateClass.TOTAL_INCREASING
+    assert entity.native_unit_of_measurement == UnitOfVolume.CUBIC_METERS
+    assert entity.native_value == 700
 
-        coordinator.async_set_update_error(UpdateFailed("offline"))
-        assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
-        for reading in (None, 0xFFFFFFFE, 0, 0, 699_999):
-            coordinator.async_set_updated_data({EPC: reading})
-            assert float(hass.states.get(ENTITY_ID).state) == 700
+    coordinator.async_set_update_error(UpdateFailed("offline"))
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+    for reading in (None, 0xFFFFFFFE, 0, 0, 699_999):
+        coordinator.async_set_updated_data({EPC: reading})
+        assert float(hass.states.get(ENTITY_ID).state) == 700
 
-        coordinator.async_set_updated_data({EPC: 700_240})
-        assert float(hass.states.get(ENTITY_ID).state) == pytest.approx(700.240)
-    finally:
-        await hass.async_stop()
+    coordinator.async_set_updated_data({EPC: 700_240})
+    assert float(hass.states.get(ENTITY_ID).state) == pytest.approx(700.240)
 
 
 @pytest.mark.asyncio
-async def test_real_reset_and_restore_from_disk(tmp_path, monkeypatch):
-    hass = await start_hass(tmp_path)
-    try:
-        entity, coordinator = await make_meter(hass, monkeypatch, 700_000)
-        coordinator.async_set_updated_data({EPC: 0})
-        coordinator.async_set_updated_data({EPC: 180})
-        assert entity.native_value == pytest.approx(700.180)
-        coordinator.async_set_update_error(UpdateFailed("offline"))
-        await restore_state.async_get(hass).async_dump_states()
-    finally:
-        await hass.async_stop()
+@pytest.mark.parametrize("wire", [RINNAI_GAS_METER], indirect=True)
+async def test_real_reset_and_restore_from_disk(
+    fake_hass, tmp_path, monkeypatch, make_connector, wire
+):
+    hass = await prepare_registries(fake_hass)
+    entity, coordinator = await make_meter(monkeypatch, make_connector, 700_000)
+    coordinator.async_set_updated_data({EPC: 0})
+    coordinator.async_set_updated_data({EPC: 180})
+    assert entity.native_value == pytest.approx(700.180)
+    coordinator.async_set_update_error(UpdateFailed("offline"))
+    await restore_state.async_get(hass).async_dump_states()
 
-    hass = await start_hass(tmp_path)
+    # Phase 2 runs on a second sequential instance over the same storage
+    # path — fake_hass is per-test. The connector stays bound to fake_hass
+    # (make_connector's factory closes over it); the entity platform and
+    # the restore-state lifecycle run on this instance, which is what the
+    # disk round-trip pins.
+    hass = HomeAssistant(str(tmp_path))
+    await prepare_registries(hass)
     try:
         await restore_state.async_get(hass).async_load()
-        entity, coordinator = await make_meter(hass, monkeypatch, 240)
+        entity, coordinator = await make_meter(
+            monkeypatch, make_connector, 240, hass=hass
+        )
         assert entity.native_value == pytest.approx(700.240)
         coordinator.async_set_updated_data({EPC: 700_300})
         assert entity.native_value == pytest.approx(700.300)
@@ -143,16 +164,18 @@ async def test_real_reset_and_restore_from_disk(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_other_gas_meter_uses_standard_sensor(tmp_path, monkeypatch):
-    hass = await start_hass(tmp_path)
-    try:
-        entity, coordinator = await make_meter(hass, monkeypatch, 700_000, "Other")
-        assert type(entity) is sensor.EchonetSensor
-        assert entity.native_value == 700
-        coordinator.async_set_updated_data({EPC: 0})
-        assert entity.native_value == 0
-    finally:
-        await hass.async_stop()
+@pytest.mark.parametrize("wire", [RINNAI_GAS_METER], indirect=True)
+async def test_other_gas_meter_uses_standard_sensor(
+    fake_hass, monkeypatch, make_connector, wire
+):
+    hass = await prepare_registries(fake_hass)
+    entity, coordinator = await make_meter(
+        monkeypatch, make_connector, 700_000, "Other"
+    )
+    assert type(entity) is sensor.EchonetSensor
+    assert entity.native_value == 700
+    coordinator.async_set_updated_data({EPC: 0})
+    assert entity.native_value == 0
 
 
 class StubRecorder:
@@ -214,39 +237,39 @@ def meter_metadata(unit=UnitOfVolume.CUBIC_METERS, has_sum=True):
 
 
 @pytest.mark.asyncio
-async def test_upgrade_uses_recorded_meter_reading(tmp_path, monkeypatch):
-    hass = await start_hass(tmp_path)
-    try:
-        instance = stub_recorder(
-            monkeypatch, hass, metadata=meter_metadata(), short_term=700.0
-        )
-        entity, coordinator = await make_meter(hass, monkeypatch, 0)
-        assert instance.jobs == 1
-        assert entity.native_value == 700
+@pytest.mark.parametrize("wire", [RINNAI_GAS_METER], indirect=True)
+async def test_upgrade_uses_recorded_meter_reading(
+    fake_hass, monkeypatch, make_connector, wire
+):
+    hass = await prepare_registries(fake_hass)
+    instance = stub_recorder(
+        monkeypatch, hass, metadata=meter_metadata(), short_term=700.0
+    )
+    entity, coordinator = await make_meter(monkeypatch, make_connector, 0)
+    assert instance.jobs == 1
+    assert entity.native_value == 700
 
-        coordinator.async_set_updated_data({EPC: 700_240})
-        assert entity.native_value == pytest.approx(700.240)
-    finally:
-        await hass.async_stop()
+    coordinator.async_set_updated_data({EPC: 700_240})
+    assert entity.native_value == pytest.approx(700.240)
 
 
 @pytest.mark.asyncio
-async def test_upgrade_falls_back_to_long_term_statistics(tmp_path, monkeypatch):
-    hass = await start_hass(tmp_path)
-    try:
-        stub_recorder(
-            monkeypatch,
-            hass,
-            metadata=meter_metadata(UnitOfVolume.LITERS),
-            long_term=700_000.0,
-        )
-        entity, coordinator = await make_meter(hass, monkeypatch, 0)
-        assert entity.native_value == 700
+@pytest.mark.parametrize("wire", [RINNAI_GAS_METER], indirect=True)
+async def test_upgrade_falls_back_to_long_term_statistics(
+    fake_hass, monkeypatch, make_connector, wire
+):
+    hass = await prepare_registries(fake_hass)
+    stub_recorder(
+        monkeypatch,
+        hass,
+        metadata=meter_metadata(UnitOfVolume.LITERS),
+        long_term=700_000.0,
+    )
+    entity, coordinator = await make_meter(monkeypatch, make_connector, 0)
+    assert entity.native_value == 700
 
-        coordinator.async_set_updated_data({EPC: 700_240})
-        assert entity.native_value == pytest.approx(700.240)
-    finally:
-        await hass.async_stop()
+    coordinator.async_set_updated_data({EPC: 700_240})
+    assert entity.native_value == pytest.approx(700.240)
 
 
 @pytest.mark.asyncio
@@ -275,35 +298,36 @@ async def test_upgrade_falls_back_to_long_term_statistics(tmp_path, monkeypatch)
         pytest.param({"error": RuntimeError("boom")}, id="non-db-error"),
     ],
 )
+@pytest.mark.parametrize("wire", [RINNAI_GAS_METER], indirect=True)
 async def test_unusable_recorder_history_keeps_first_reading(
-    tmp_path, monkeypatch, recorded
+    fake_hass, monkeypatch, make_connector, wire, recorded
 ):
-    hass = await start_hass(tmp_path)
-    try:
-        stub_recorder(monkeypatch, hass, **recorded)
-        entity, _coordinator = await make_meter(hass, monkeypatch, 240)
-        assert entity.native_value == pytest.approx(0.240)
-    finally:
-        await hass.async_stop()
+    hass = await prepare_registries(fake_hass)
+    stub_recorder(monkeypatch, hass, **recorded)
+    entity, _coordinator = await make_meter(monkeypatch, make_connector, 240)
+    assert entity.native_value == pytest.approx(0.240)
 
 
 @pytest.mark.asyncio
-async def test_restored_reading_takes_precedence_over_recorder(tmp_path, monkeypatch):
-    hass = await start_hass(tmp_path)
-    try:
-        entity, coordinator = await make_meter(hass, monkeypatch, 700_000)
-        coordinator.async_set_update_error(UpdateFailed("offline"))
-        await restore_state.async_get(hass).async_dump_states()
-    finally:
-        await hass.async_stop()
+@pytest.mark.parametrize("wire", [RINNAI_GAS_METER], indirect=True)
+async def test_restored_reading_takes_precedence_over_recorder(
+    fake_hass, tmp_path, monkeypatch, make_connector, wire
+):
+    hass = await prepare_registries(fake_hass)
+    entity, coordinator = await make_meter(monkeypatch, make_connector, 700_000)
+    coordinator.async_set_update_error(UpdateFailed("offline"))
+    await restore_state.async_get(hass).async_dump_states()
 
-    hass = await start_hass(tmp_path)
+    hass = HomeAssistant(str(tmp_path))
+    await prepare_registries(hass)
     try:
         await restore_state.async_get(hass).async_load()
         instance = stub_recorder(
             monkeypatch, hass, metadata=meter_metadata(), short_term=900.0
         )
-        entity, _coordinator = await make_meter(hass, monkeypatch, 0)
+        entity, _coordinator = await make_meter(
+            monkeypatch, make_connector, 0, hass=hass
+        )
         assert instance.jobs == 0
         assert entity.native_value == 700
     finally:

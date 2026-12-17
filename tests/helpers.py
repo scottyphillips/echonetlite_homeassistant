@@ -75,6 +75,29 @@ class SharpAirCleaner(DeviceProfile):
 SHARP_AIR_CLEANER = SharpAirCleaner()
 
 
+class RinnaiGasMeter(DeviceProfile):
+    """Rinnai gas meter (0x02/0x82) — cumulative consumption on EPC 0xE0.
+
+    Only 0xE0 is exercised (the gas tests' getmap); the meter has no
+    writable EPCs in those tests, so apply_set raises to keep that
+    contract honest.
+    """
+
+    default_model = "Rinnai gas meter"
+
+    def init_device(self, wire):
+        wire.liters = 0
+
+    def get_values(self, wire):
+        return {0xE0: wire.liters.to_bytes(4, "big")}
+
+    def apply_set(self, wire, payload):
+        raise AssertionError("gas meter has no writable EPCs in these tests")
+
+
+RINNAI_GAS_METER = RinnaiGasMeter()
+
+
 class Wire:
     """Device responses through the actual pychonet encoder and receiver."""
 
