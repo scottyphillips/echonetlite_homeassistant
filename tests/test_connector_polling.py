@@ -31,12 +31,14 @@ baseline. pychonet 2.8.2 semantics verified while writing these tests:
   expected and kept; only Wire-dropped requests are kept short via
   ``api.configure(message_timeout=3)`` (proposal decision 2).
 
-Findings reported in the PR body (no production changes, per the review
-note): F1 ``poll_pychonet``'s ``best_effort`` parameter is dead; F2 the
-batch loop's ``is None``/``is False`` branches are unreachable via
-``update()`` and the singleton "queue busy" debug wording is imprecise;
-F3 the MPC formula's ``max()`` can pick a new size above the
-demonstrated capacity.
+Findings from the PR #289 review were originally reported in the PR body
+(no production changes then, per the review note) and have since landed
+via proposal 007: F1 removed ``poll_pychonet``'s dead ``best_effort``
+parameter and its misleading docs; F2 corrected the batch loop's
+``is None``/``is False`` cause attribution and the "queue busy" log
+wording; F3 replaced the MPC formula so the new batch size is the
+(floored) demonstrated capacity. Proposal 007 F4 added the targeted-poll
+verification guards in the F4 section below.
 """
 
 import asyncio
@@ -603,12 +605,13 @@ async def test_t7_reconcile_fires_after_interval(wire, make_connector):
 async def test_t7_reconcile_failure_never_fails_the_host_cycle(
     wire, make_connector, caplog
 ):
-    """A reconciliation poll that fails is best-effort: the host cycle
+    """A reconciliation poll that fails is absorbed: the host cycle
     returns the regular data, the clock still advances (``finally``,
-    connectors.py:658-661), and the next cycle does not retry
-    immediately. Note: ``best_effort=True`` does NOT absorb the
-    all-batches DeviceTimeoutError (PR finding F1) — the surrounding
-    ``except Exception`` does (:644-657)."""
+    connectors.py:658-661 at baseline), and the next cycle does not retry
+    immediately. Note: the absorption is the surrounding ``except
+    Exception`` (:644-657 at baseline) — PR finding F1 removed the dead
+    ``best_effort=True`` argument that an earlier version of this note
+    (and the production comment) wrongly credited with the absorption."""
     connector = make_connector()
     await connector.startup()
     connector._last_statmap_reconcile = (
@@ -793,3 +796,22 @@ async def test_f4_verification_max_opc_degrades_gracefully(
     assert "Targeted poll failed for EPCs [128, 176]" in caplog.text
     assert connector.data == {0x80: b"\x30", 0xA0: b"\x41"}
     assert notified == []
+
+
+# ---------------------------------------------------------------- F1 ----
+
+
+@pytest.mark.asyncio
+async def test_f1_setup_data_fetch_raises_on_all_nak_host(wire, make_connector):
+    """F1's optional pin: the setup fetch shares poll_pychonet's
+    unconditional all-batches DeviceTimeoutError raise, and setup has no
+    absorption — an all-NAK host fails entity setup loudly instead of
+    completing with empty data. The removed dead ``best_effort=True``
+    argument never changed this behaviour (no decision path read it);
+    this test pins the fail-loud contract the rewritten docstring claims.
+    """
+    connector = make_connector()
+    await connector.startup()
+    wire.nack = True
+    with pytest.raises(DeviceTimeoutError):
+        await connector.async_setup_data_fetch()

@@ -339,18 +339,23 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             self._uid = f"{self._host}-{self._eojgc}-{self._eojcc}-{self._eojci}"
 
     async def async_setup_data_fetch(self) -> dict[int, Any]:
-        """Fetch initial data during setup using best-effort mode.
+        """Fetch initial data during setup.
 
-        Unlike _async_update_data, this method skips batches that time out
-        rather than raising DeviceTimeoutError. This allows setup to complete
-        even when a device silently drops requests for certain EPCs, trusting
-        the coordinator's regular polling to fill in the gaps.
+        Batches that time out are skipped, so setup can still complete from
+        partial responses when a device silently drops requests for certain
+        EPCs — but a total timeout (every polled batch failed) raises
+        DeviceTimeoutError: setup has no absorption, so an unresponsive
+        device fails entity setup loudly rather than completing with empty
+        data. Regular coordinator polling fills in any gaps.
 
         Returns:
             A dictionary of EPC codes and their current values.
+
+        Raises:
+            DeviceTimeoutError: If the device did not respond to any EPCs.
         """
         _LOGGER.debug(
-            "Setup data fetch (best_effort) for %s-%s-%s-%s",
+            "Setup data fetch for %s-%s-%s-%s",
             self._host,
             self._eojgc,
             self._eojcc,
@@ -359,9 +364,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         # Pass include_ntf=True so poll_pychonet uses the full EPC list
         # including STATMAP EPCs. This warms pychonet's _state cache for all
         # EPCs so push notification reads via no_request=True return real values.
-        return await self.poll_pychonet(
-            no_request=False, best_effort=True, include_ntf=True
-        )
+        return await self.poll_pychonet(no_request=False, include_ntf=True)
 
     async def _discover_sharp_model(self) -> None:
         """Read the air cleaner's model, not its HW-A04 node-profile model."""
@@ -609,8 +612,8 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         STATMAP_RECONCILE_INTERVAL seconds, so the traffic savings of the
         STATMAP-pruning optimisation are preserved.
 
-        A timeout here is treated as best-effort: it must not fail the
-        overall coordinator update, and the reconciliation clock still
+        A timeout here must not fail the overall coordinator update: the
+        surrounding except absorbs it, and the reconciliation clock still
         advances so a momentarily unreachable device doesn't retry this
         extra request every single cycle.
 
@@ -640,14 +643,13 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         try:
             recon_data = await self.poll_pychonet(
                 no_request=False,
-                best_effort=True,
                 batches_override=self._statmap_flag_batches,
             )
             merged.update(recon_data)
         except Exception as err:
-            # best_effort=True already absorbs genuine per-batch device
-            # timeouts inside poll_pychonet — this catches anything else
-            # unexpected so a reconciliation hiccup can never fail the
+            # poll_pychonet raises DeviceTimeoutError when every polled
+            # batch timed out; this catch absorbs that (and anything else
+            # unexpected) so a reconciliation hiccup can never fail the
             # regular poll cycle it's piggybacking on.
             _LOGGER.debug(
                 "ECHONETLite %s-%s-%s at %s: STATMAP reconciliation poll "
@@ -733,7 +735,6 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
     async def poll_pychonet(
         self,
         no_request: bool = False,
-        best_effort: bool = False,
         include_ntf: bool = False,
         batches_override: list[list[int]] | None = None,
     ) -> dict[int, Any]:
@@ -741,8 +742,6 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
 
         Args:
             no_request: If True, only return cached data without network request.
-            best_effort: If True, skip genuine device timeouts rather than raising
-                DeviceTimeoutError. Used during initial setup.
             include_ntf: If True, include STATMAP EPCs in the poll even when
                 CONF_FORCE_POLLING is False. Used during setup to warm pychonet's
                 _state cache so push notification reads via no_request=True
@@ -750,9 +749,9 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             batches_override: If given, poll exactly these batches instead of
                 the instance's regular poll list. Used for the low-frequency
                 STATMAP reconciliation poll (self._statmap_flag_batches),
-                which must go through the same timeout/best-effort handling
-                as a normal poll without being folded into the every-cycle
-                _update_flag_batches list.
+                which must go through the same timeout handling as a normal
+                poll (per-batch skip, all-batches DeviceTimeoutError) without
+                being folded into the every-cycle _update_flag_batches list.
 
         Returns:
             A dictionary of EPC codes and their current values.
@@ -832,7 +831,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             if batch_data is False:
                 if no_request:
                     continue
-                # Track timed out batches regardless of best_effort.
+                # Track timed out batches.
                 # If we got some data from other batches we return what we
                 # have rather than raising — partial data is better than
                 # marking all entities unavailable. DeviceTimeoutError is
