@@ -129,3 +129,89 @@ def test_chunk_batches_size_one_is_one_batch_per_element():
 def test_chunk_batches_size_larger_than_list_is_single_batch():
     assert ECHONETConnector._chunk_batches([1, 2], 10) == [[1, 2]]
     assert ECHONETConnector._chunk_batches([1], 3) == [[1]]
+
+
+# ---------------------------------------------------------------------------
+# P1 — get_name_by_epc_code (__init__.py:92-117)
+#
+# Table entries are referenced through pychonet's own EPC_CODE/EPC_SUPER so
+# these tests pin the function's behaviour, not (version-bumpable) table
+# contents. Known traps honoured: EPC_SUPER is checked before EPC_CODE, and
+# the dead `if unknown == None:` body (lines 113-114) is never reached
+# because lines 104-105 rewrite None first.
+# ---------------------------------------------------------------------------
+
+KNOWN_JGC, KNOWN_JCC, KNOWN_CODE = 0x00, 0x11, 0xE0  # EPC_CODE row exists
+SUPER_CODE = 0x80  # in EPC_SUPER *and* in every EPC_CODE table -> SUPER wins
+UNKNOWN_CODE = 0xFF  # in neither table for (0x00, 0x11)
+LOGGER_NAME = "custom_components.echonetlite"
+
+
+def test_get_name_known_epc_returns_table_name():
+    expected = EPC_CODE[KNOWN_JGC][KNOWN_JCC][KNOWN_CODE]
+    assert get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, KNOWN_CODE) == expected
+
+
+def test_get_name_known_epc_ignores_unknown():
+    """Rev-2 pin: a known code never consults `unknown`."""
+    expected = EPC_CODE[KNOWN_JGC][KNOWN_JCC][KNOWN_CODE]
+    assert get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, KNOWN_CODE, "Custom") == expected
+
+
+def test_get_name_super_class_wins_over_epc_code():
+    """0x80 is a row in EPC_CODE too, but EPC_SUPER is checked first."""
+    assert (
+        get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, SUPER_CODE) == EPC_SUPER[SUPER_CODE]
+    )
+    assert (
+        get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, SUPER_CODE, "Custom")
+        == EPC_SUPER[SUPER_CODE]
+    )
+
+
+def test_get_name_unknown_none_falls_back_to_code_with_warning(caplog):
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        name = get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, UNKNOWN_CODE)
+    assert name == f"({UNKNOWN_CODE})"
+    report_me = (
+        f"[{hex(KNOWN_JGC)}({KNOWN_JGC})-{hex(KNOWN_JCC)}({KNOWN_JCC})"
+        f"-{hex(UNKNOWN_CODE)}({UNKNOWN_CODE})]"
+    )
+    assert "Unable to resolve the item name" in caplog.text
+    assert report_me in caplog.text
+    assert "issue tracker on GitHub" in caplog.text
+
+
+def test_get_name_unknown_custom_returned_verbatim(caplog):
+    """The report-me warning fires for every unresolved code regardless of
+    `unknown` (lines 108-112 run before the unknown check)."""
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        name = get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, UNKNOWN_CODE, "Custom")
+    assert name == "Custom"
+    assert "Unable to resolve the item name" in caplog.text
+
+
+def test_get_name_device_class_as_unknown_still_warns(caplog):
+    """Rev-2 pin: sensor.py:464 / binary_sensor.py:258 pass the entity's
+    device class as `unknown`, so an unnamed EPC is called something like
+    "temperature" — and the warning is still logged."""
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        name = get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, UNKNOWN_CODE, "temperature")
+    assert name == "temperature"
+    assert "Unable to resolve the item name" in caplog.text
+
+
+def test_get_name_given_name_wins_over_everything():
+    assert (
+        get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, KNOWN_CODE, "Custom", "Given")
+        == "Given"
+    )
+    assert get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, UNKNOWN_CODE, None, "Given") == (
+        "Given"
+    )
+
+
+def test_get_name_given_name_empty_string_returned_verbatim():
+    """`given_name != None` — "" is a name and short-circuits (pinned
+    decision from the proposal)."""
+    assert get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, UNKNOWN_CODE, None, "") == ""
