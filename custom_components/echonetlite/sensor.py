@@ -156,14 +156,21 @@ class MultiplierProcessor(ValueProcessor):
                 m_val = context.coordinator.data.get(multiplier_opcode)
                 if m_val is not None:
                     res *= m_val
-                elif key == CONF_MULTIPLIER_OPCODE:
-                    # If a required multiplier is missing, we invalidate the value
+                elif key == CONF_MULTIPLIER_OPCODE or (
+                    multiplier_opcode in context.coordinator._getPropertyMap
+                ):
+                    # A required multiplier that is missing invalidates the
+                    # value. So does an optional one the device implements
+                    # (its opcode is in the get map): absence there means a
+                    # failed or incomplete read, and reporting at the wrong
+                    # scale would spike long-term statistics when the value
+                    # finally arrives.
                     context.current_value = None
                     return context
-                # An optional multiplier that is absent is treated as a
-                # coefficient of 1 (APPENDIX Release R rev.4, Coefficient
-                # EPC=0xD3: "If this property is not implemented, the
-                # coefficient shall be treated as 1").
+                # An optional multiplier not in the get map is not
+                # implemented: treat it as a coefficient of 1 (APPENDIX
+                # Release R rev.4, Coefficient EPC=0xD3: "If this property
+                # is not implemented, the coefficient shall be treated as 1").
 
         context.current_value = res
         return context
