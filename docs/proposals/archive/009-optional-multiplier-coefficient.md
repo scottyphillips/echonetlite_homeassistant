@@ -1,12 +1,13 @@
 # Proposal 009: Optional multiplier opcode means coefficient 1, not invalidation
 
-> **Status:** Proposed — directed by the PR #294 review ("F1 deserves its own fix
-> proposal next … confirm that against the spec, then fix it test-first"); the
-> test-first implementation rides in this PR and lands only on review approval.
-> **Created:** 2026-12-17 · **Source:** [008](archive/008-sensor-value-pipeline-tests.md) §4 finding F1
+> **Status:** Implemented — merged via PR #295, `bfd5bef`, 2026-12-17. Directed
+> by the PR #294 review ("F1 deserves its own fix proposal next … confirm that
+> against the spec, then fix it test-first"); the test-first implementation
+> rode in the same PR.
+> **Created:** 2026-12-17 · **Source:** [008](008-sensor-value-pipeline-tests.md) §4 finding F1
 > **Baseline:** master `9375cee` (rebased after PR #294 merged as `778cf38` — see §5)
-> **Related:** [008](archive/008-sensor-value-pipeline-tests.md) — the F1 pin this PR updates;
-> [007](archive/007-connector-polling-findings.md) — the findings→fix precedent.
+> **Related:** [008](008-sensor-value-pipeline-tests.md) — the F1 pin this PR updated;
+> [007](007-connector-polling-findings.md) — the findings→fix precedent.
 > **Rev 2:** PR #295 review round 3 (2026-12-17) — the ×1 fallback narrowed to
 > the *not implemented* case only (§3–4): an optional multiplier the device
 > implements but has not delivered invalidates like a required one. §6's 0xE1
