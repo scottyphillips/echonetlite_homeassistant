@@ -1,6 +1,6 @@
 # Proposal 016: Climate finding fixes (015 F1/F3/F4)
 
-> **Status:** Proposed
+> **Status:** Approved — PR #306 (review rounds 1-4; maintainer approval 2026-12-18, landing order F1 → F3 → F4 confirmed). Implementation queued as a separate test-first PR.
 > **Created:** 2026-12-18 · **Baseline:** master `f627b4a` (post-015)
 > **Source:** [015](archive/015-climate-trait-mapping-tests.md) §6
 > findings F1/F3/F4 — recorded report-only when the 015 suite pinned
