@@ -666,10 +666,6 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
             get_metadata,
         )
 
-        recorder = get_instance(self.hass)
-        if not await recorder.async_db_ready:
-            return None
-
         def get_recorded_reading():
             metadata = get_metadata(self.hass, statistic_ids={self.entity_id}).get(
                 self.entity_id
@@ -691,6 +687,9 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
             return None
 
         try:
+            recorder = get_instance(self.hass)
+            if not await recorder.async_db_ready:
+                return None
             return await recorder.async_add_executor_job(get_recorded_reading)
         except Exception:
             # Any failure of the backfill must not lose the entity: an
@@ -698,7 +697,9 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
             # roll back and re-raise, and _async_add_entities catches per
             # entity, so the gas sensor alone is dropped for this setup.
             # Fall back to the first reading as the baseline instead.
-            _LOGGER.debug("Could not restore the Rinnai gas reading", exc_info=True)
+            # Warning, not debug: a swallowed failure can leave the meter
+            # with the wrong baseline, so it must stay findable in the log.
+            _LOGGER.warning("Could not restore the Rinnai gas reading", exc_info=True)
             return None
 
     @callback
