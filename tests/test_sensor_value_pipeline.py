@@ -173,16 +173,18 @@ def test_multiplier_required_opcode_missing_or_none_invalidates(data):
     assert MultiplierProcessor().process(ctx).current_value is None
 
 
-def test_multiplier_optional_opcode_missing_also_invalidates():
-    """FINDING F1 (report-only, proposal 008): despite the name, the
-    'optional' opcode shares the required opcode's invalidation path
-    (sensor.py:143-152 — the inline comment says 'required multiplier').
-    The shipping 0x88 low-voltage meter pairs 0xE1 (required) with 0xD3
-    (optional) — const.py:1070-1071, 1080-1081 — so a missing 0xD3 nulls
-    the 0xE0/0xE3 energy reading. This pin records current behaviour; a
-    fix would be a separate proposal and would update it."""
-    ctx = _context(5, 5, {CONF_MULTIPLIER_OPTIONAL_OPCODE: 0xD3}, coordinator_data={})
-    assert MultiplierProcessor().process(ctx).current_value is None
+@pytest.mark.parametrize("data", [{}, {0xD3: None}])
+def test_multiplier_optional_opcode_missing_is_treated_as_one(data):
+    """Proposal 009 (fixes 008 finding F1): an absent 'optional' multiplier
+    is treated as a coefficient of 1, not an invalidation — APPENDIX Release
+    R rev.4, Coefficient (EPC=0xD3): "If this property is not implemented,
+    the coefficient shall be treated as 1". The shipping 0x88 low-voltage
+    meter pairs 0xE1 (required) with 0xD3 (optional) — const.py:1070-1071,
+    1080-1081 — so meters without 0xD3 must still report their E0/E3 energy
+    readings. 008 §5.2 anticipated this pin being consciously updated by
+    the fix."""
+    ctx = _context(5, 5, {CONF_MULTIPLIER_OPTIONAL_OPCODE: 0xD3}, coordinator_data=data)
+    assert MultiplierProcessor().process(ctx).current_value == 5
 
 
 def test_multiplier_optional_opcode_present_scales():
