@@ -374,15 +374,33 @@ async def test_t5_mpc_min_floor_refuses_to_shrink(mpc_connector):
     assert updates == []
 
 
+@pytest.mark.parametrize("capacity", [0, 1, 2])
 @pytest.mark.asyncio
-async def test_t5_mpc_capacity_far_below_lands_one_below_current(mpc_connector):
-    """Capacity 1 with the default batch size 10: max(1, 3, 9) = 9 — the
-    ``batch_size_max - 1`` term binds ("one below current at most",
-    proposal 003 T5)."""
+async def test_t5_mpc_capacity_far_below_lands_at_min_floor(mpc_connector, capacity):
+    """Capacity far below the default batch size 10 lands on the
+    MIN_UPDATE_BATCH_SIZE floor in a single step: ``max(capacity, 3)`` = 3
+    for capacities 0/1/2 (proposal 007 F3). The old formula's
+    ``batch_size_max - 1`` term dominated instead — e.g. max(1, 3, 9) = 9,
+    a size the device never demonstrated it can handle — and only
+    converged one shrink per failed cycle. Capacity 0 covers the
+    proposal's optional floor edge."""
     connector, updates = mpc_connector
-    _stub_poll(connector, EchonetMaxOpcError(1), {0x80: b"\x30"})
+    _stub_poll(connector, EchonetMaxOpcError(capacity), {0x80: b"\x30"})
     data = await connector._async_update_data()
-    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 9}
+    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 3}
+    assert data[0x80] == b"\x30"
+
+
+@pytest.mark.asyncio
+async def test_t5_mpc_jumps_straight_to_capacity(mpc_connector):
+    """The one-step jump (proposal 007 F3): capacity 4 at the default
+    batch size 10 lands on 4 in a single cycle. The old formula picked
+    max(4, 3, 9) = 9 — above the demonstrated capacity — and needed four
+    failed cycles to converge."""
+    connector, updates = mpc_connector
+    _stub_poll(connector, EchonetMaxOpcError(4), {0x80: b"\x30"})
+    data = await connector._async_update_data()
+    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 4}
     assert data[0x80] == b"\x30"
 
 
@@ -434,7 +452,7 @@ async def test_t5_mpc_retry_succeeds_under_single_semaphore_acquire(
     assert semaphore.acquires == 1
     assert not semaphore.locked()
     assert len(rebuilds) == 1
-    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 9}
+    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 5}
     assert data[0x80] == b"\x30"
 
 
@@ -446,7 +464,7 @@ async def test_t5_mpc_retry_failure_raises_update_failed(mpc_connector):
     _stub_poll(connector, EchonetMaxOpcError(5), DeviceTimeoutError("device gone"))
     with pytest.raises(UpdateFailed, match="Retry failed after MPC adjustment"):
         await connector._async_update_data()
-    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 9}
+    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 5}
 
 
 # ---------------------------------------------------------------- T6 ----
