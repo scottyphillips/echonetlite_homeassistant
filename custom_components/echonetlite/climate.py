@@ -574,9 +574,12 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
             _modes = self.coordinator._user_options.get(ENL_AIR_HORZ)
             if _modes and len(_modes):
                 self._attr_swing_horizontal_modes = list(_modes)
-            elif _modes := self.coordinator._user_options.get(OPTION_HA_UI_SWING):
-                self._attr_swing_horizontal_modes = list(_modes)
             else:
+                # 016 F4: no ha_ui_swing fallback here — that option is
+                # the VERTICAL list; leaking it into the horizontal one
+                # offered modes async_set_swing_horizontal_mode cannot
+                # route (KeyError in setAirflowHoriz). An unset
+                # swing_horiz falls through to the 0xA5 defaults.
                 self._attr_swing_horizontal_modes = list(DEFAULT_SWING_HORIZ_MODES)
 
         # Add auto-horiz from ENL_AUTO_DIRECTION if that EPC is settable
