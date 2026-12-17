@@ -98,6 +98,79 @@ class RinnaiGasMeter(DeviceProfile):
 RINNAI_GAS_METER = RinnaiGasMeter()
 
 
+class HomeAirConditioner(DeviceProfile):
+    """Synthetic Mitsubishi-style home air conditioner (0x01/0x30).
+
+    Proposal 015 (005 D5). Mutable per-EPC state so tests can drive GET
+    values and verify SET frames; value bytes follow the spec tables in
+    pychonet's HomeAirConditioner.py header (Release R appendix refs):
+    0x80 ON=0x30/OFF=0x31; 0xB0 Auto/Cool/Heat/Dry/Fan=0x41-0x45,
+    Other=0x40; 0xA0 Auto=0x41/Level=0x31-0x38; 0xB2 Normal/High-speed/
+    Silent=0x41-0x43; 0xA1/0xA3/0xA4/0xA5 per their EPC_FUNCTIONS tables.
+    0xBB (room temperature) is signed; the initialisation state mirrors
+    the live test's reference capture (unit on, Cool, 21 °C set, 23 °C
+    room) so the derived expectations read naturally.
+    """
+
+    default_model = "MR-COIL"
+
+    # SET target EPC -> the wire attribute it writes.
+    _SET_ATTRS = {
+        0x80: "status",
+        0xA0: "fan",
+        0xA1: "auto_direction",
+        0xA3: "swing_mode",
+        0xA4: "air_vert",
+        0xA5: "air_horz",
+        0xB0: "mode",
+        0xB2: "silent",
+        0xB3: "set_temp",
+        0xB4: "set_humidity",
+    }
+
+    def init_device(self, wire):
+        wire.status = 0x30  # 0x80 ON
+        wire.mode = 0x42  # 0xB0 cool
+        wire.fan = 0x41  # 0xA0 auto
+        wire.auto_direction = 0x41  # 0xA1 auto
+        wire.swing_mode = 0x41  # 0xA3 vert
+        wire.air_vert = 0x41  # 0xA4 upper
+        wire.air_horz = 0x41  # 0xA5 rc-right
+        wire.silent = 0x41  # 0xB2 normal
+        wire.set_temp = 0x15  # 0xB3 21 °C
+        wire.set_humidity = 50  # 0xB4
+        wire.room_temp = 0x17  # 0xBB 23 °C
+
+    def get_values(self, wire):
+        return {
+            0x80: bytes([wire.status]),
+            0x8C: wire.model,
+            0xA0: bytes([wire.fan]),
+            0xA1: bytes([wire.auto_direction]),
+            0xA3: bytes([wire.swing_mode]),
+            0xA4: bytes([wire.air_vert]),
+            0xA5: bytes([wire.air_horz]),
+            0xB0: bytes([wire.mode]),
+            0xB2: bytes([wire.silent]),
+            0xB3: bytes([wire.set_temp]),
+            0xB4: bytes([wire.set_humidity]),
+            0xBB: bytes([wire.room_temp]),
+        }
+
+    def apply_set(self, wire, payload):
+        # Dispatch on every OPC of the frame, not just the first: pychonet's
+        # setMode/on/off write 0x80 (+0xB0) in a single frame, so the
+        # single-EDT argument alone cannot tell them apart (proposal 015).
+        for opc in wire.last_request["OPC"]:
+            attr = self._SET_ATTRS.get(opc["EPC"])
+            if attr is None:
+                raise AssertionError(f"Unexpected SET to EPC {opc['EPC']:#04x}")
+            setattr(wire, attr, opc["EDT"][0])
+
+
+HOME_AIR_CONDITIONER = HomeAirConditioner()
+
+
 class Wire:
     """Device responses through the actual pychonet encoder and receiver."""
 
@@ -110,6 +183,7 @@ class Wire:
         self.nack = False
         self.mismatch = False
         self.get_nack = False
+        self.last_request = None  # most recent decoded frame (proposal 015)
         # Proposal 001 §3.1 hooks — both default empty, so default behaviour
         # is identical to the pre-extraction Wire:
         self.nak_batches = []  # per-request whole-frame NAKs
@@ -130,6 +204,11 @@ class Wire:
     def send(self, frame, addr):
         self.frames.append(bytes(frame))
         request = decodeEchonetMsg(frame)
+        # Proposal 015: profiles whose SETs span multiple EPCs in one frame
+        # (pychonet's setMode/on/off write 0x80+0xB0 together) need the full
+        # request — apply_set's single-EDT argument is only OPC[0]'s payload.
+        # Existing profiles keep their signature and behaviour untouched.
+        self.last_request = request
         epcs = [opc["EPC"] for opc in request["OPC"]]
         if self._intersects(self.drop_batches, epcs):
             # A silent device: pychonet's reply-wait loop times out. Tests
