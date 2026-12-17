@@ -277,6 +277,11 @@ async def test_t3_other_as_idle_keeps_last_mode(wire, make_connector):
     assert entity._last_mode == HVACMode.HEAT
     wire.mode = 0x40
     await refresh(connector)
+    # 'other' is excluded from _last_mode recording (climate.py:323) —
+    # the review round's mutation (d): without the exclusion this would
+    # store 'other' and the as_idle read below would return it.
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
     assert entity.hvac_mode == HVACMode.HEAT
     assert entity.hvac_action == HVACAction.IDLE
 
@@ -295,6 +300,12 @@ async def test_finding_unknown_mode_byte(wire, make_connector):
     assert connector.data[0xB0] == "Invalid setting"
     assert entity.hvac_action == HVACAction.IDLE
     assert entity.hvac_mode == "Invalid setting"
+    # F1 extends (review round): _set_attrs excludes only 'auto'/'other'
+    # (climate.py:323), so it would also store the raw string in
+    # _last_mode — which matters once F3 is fixed and as_idle can
+    # return it.
+    entity._set_attrs()
+    assert entity._last_mode == "Invalid setting"
 
 
 # ---------------------------------------------------------------------------
@@ -422,6 +433,9 @@ async def test_t6_swing_horizontal_priority(wire, make_connector):
 
 async def test_t7_set_hvac_mode_frames(wire, make_connector, monkeypatch):
     connector, entity = await make_climate(make_connector)
+    # pre-set a mode that differs from the post-SET value so the wire
+    # asserts below prove the write, not the initialisation (review round)
+    wire.mode = 0x43
     tasks = _track_verify_tasks(connector, monkeypatch)
 
     # cool: setMode writes 0x80=ON + 0xB0 in ONE frame; the verification
@@ -479,15 +493,18 @@ async def test_t8_swing_mode_routing(wire, make_connector, monkeypatch):
     assert _set_frames(wire)[-1] == {0xA1: b"\x43"}
     assert wire.auto_direction == 0x43
 
-    # 'vert' is in _opc_data[0xA3] -> setSwingMode.
+    # 'vert' is in _opc_data[0xA3] -> setSwingMode. Pre-set 0x42 (horiz)
+    # so the post-SET assert proves the write, not the initialisation.
     tasks.clear()
+    wire.swing_mode = 0x42
     await entity.async_set_swing_mode("vert")
     await asyncio.gather(*tasks)
     assert _set_frames(wire)[-1] == {0xA3: b"\x41"}
     assert wire.swing_mode == 0x41
 
-    # anything else -> the raw 0xA4 position.
+    # anything else -> the raw 0xA4 position. Pre-set 0x42 likewise.
     tasks.clear()
+    wire.air_vert = 0x42
     await entity.async_set_swing_mode("upper")
     await asyncio.gather(*tasks)
     assert _set_frames(wire)[-1] == {0xA4: b"\x41"}
@@ -508,6 +525,7 @@ async def test_t8_swing_horizontal_routing(wire, make_connector, monkeypatch):
     assert _set_frames(wire)[-1] == {0xA3: b"\x42"}
 
     tasks.clear()
+    wire.air_horz = 0x51  # differ from the post-SET value (review round)
     await entity.async_set_swing_horizontal_mode("rc-right")
     await asyncio.gather(*tasks)
     assert _set_frames(wire)[-1] == {0xA5: b"\x41"}
@@ -537,8 +555,12 @@ async def test_t9_set_temperature_with_mode(wire, make_connector, monkeypatch):
 async def test_t9_set_temperature_half_rounds_directionally(
     wire, make_connector, monkeypatch
 ):
-    """010's directional .5 rounding through a real SET: current target
-    21 °C, request 22.5 -> 23 (up, because 22.5 >= 21)."""
+    """010's directional .5 rounding through a real SET, both directions:
+    current target 21 °C, request 22.5 -> 23 (up, because 22.5 >= 21);
+    then current 25 °C, request 22.5 -> 22 (down). The downward case is
+    the one plain half-up rounding cannot produce (floor(22.5+0.5) = 23),
+    so disabling the directional branch turns this test red — the review
+    round's mutation (c)."""
     wire.set_temp = 0x15
     connector, entity = await make_climate(make_connector)
     tasks = _track_verify_tasks(connector, monkeypatch)
@@ -547,6 +569,15 @@ async def test_t9_set_temperature_half_rounds_directionally(
     await asyncio.gather(*tasks)
     assert _set_frames(wire)[-1] == {0xB3: b"\x17"}  # 23 °C
     assert wire.set_temp == 0x17
+
+    # downward: 22.5 < current 25 -> floor to 22
+    wire.set_temp = 0x19  # 25 °C
+    await refresh(connector)
+    tasks.clear()
+    await entity.async_set_temperature(**{ATTR_TEMPERATURE: 22.5})
+    await asyncio.gather(*tasks)
+    assert _set_frames(wire)[-1] == {0xB3: b"\x16"}  # 22 °C
+    assert wire.set_temp == 0x16
 
 
 async def test_t9_fan_preset_humidity_setters(wire, make_connector, monkeypatch):

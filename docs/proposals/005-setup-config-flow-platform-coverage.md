@@ -5,7 +5,7 @@
 > [008](archive/008-sensor-value-pipeline-tests.md), D3's is
 > [013](archive/013-options-flow-schema-tests.md), D1+D2's is
 > [014](archive/014-setup-and-discovery-tests.md), D5's is
-> [015](015-climate-trait-mapping-tests.md).
+> [015](archive/015-climate-trait-mapping-tests.md).
 > **Created:** 2026-12-16 · **Rev 2:** 2026-12-17 (review scoping) ·
 > **Rev 3:** 2026-12-17 (D3 spec'd as 013; stale line refs refreshed against
 > master `615720b`) · **Rev 4:** 2026-12-17 (D1+D2 spec'd as 014) ·
@@ -150,18 +150,17 @@ whether the `async_add_devices` migration is bundled or separate.
 it stays a separate change, after the trait-mapping tests exist.
 
 **Decision (rev 5):** spec'd and implemented via 015 — see
-[015](015-climate-trait-mapping-tests.md)
+[015](archive/015-climate-trait-mapping-tests.md)
 (tests-only, T1-T12 + finding pins; spec and implementation in one PR per
-the AGENTS.md tests-only flow, 014 precedent). Full trait coverage chosen
-over mode-mapping-only; the suite drives a real `EchonetClimate` over a
-new HVAC Wire profile (`HomeAirConditioner` 0x01/0x30 — the first family
-profile after Sharp/Rinnai) asserting real SET-frame shapes and the
-verification-poll refresh. Findings F1-F3 report-only — F3 (startup
-coerces scalar USER_OPTIONS to False, killing `other_mode`/`as_idle`)
-joins 013's F6 as a directed fix-proposal candidate. The
-`async_add_devices` migration remains the separate next change. (Link
-points at the un-archived file; the review-round wrap-up moves 015 to
-`archive/` and refreshes it, as 014's merge did.)
+the AGENTS.md tests-only flow, 014 precedent; implemented via PR #305).
+Full trait coverage chosen over mode-mapping-only; the suite drives a
+real `EchonetClimate` over a new HVAC Wire profile (`HomeAirConditioner`
+0x01/0x30 — the first family profile after Sharp/Rinnai) asserting real
+SET-frame shapes and the verification-poll refresh. Findings F1-F4
+report-only — F3 (startup coerces scalar USER_OPTIONS to False, killing
+`other_mode`/`as_idle`) and F4 (horizontal swing falls back to the
+vertical option list) join 013's F6 as directed fix-proposal candidates.
+The `async_add_devices` migration remains the separate next change.
 
 ## Validation checklist (applies to whichever spec emerges)
 

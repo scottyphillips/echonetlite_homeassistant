@@ -1,11 +1,17 @@
 # Proposal 015: Climate trait-mapping tests (005 D5)
 
-> **Status:** Proposed — spec and tests-only implementation ride together
-> in one PR per the AGENTS.md tests-only flow (014 precedent). The diff
+> **Status:** Implemented — via PR #305, spec and implementation riding
+> together in one PR per the AGENTS.md tests-only flow (014 precedent).
+> Review verdict: approve after the review round's two test fixes — T9
+> gained the downward .5 case and T3's as_idle test now re-runs
+> `_set_attrs` after the switch to `other` (both reviewer mutations,
+> (c)/(d) in §8, now fail); F1's pin extended to `_last_mode`; T7/T8
+> pre-SET wire states strengthened; F4 recorded. Tests-only: the diff
 > touches `docs/` and `tests/` and no production file; the
 > `async_add_devices` migration stays a separate future change per 005
-> rev 2. Review round may flip the status and archive, as 014 did.
-> **Created:** 2026-12-18 · **Baseline:** master `66b4bfe` (post-014)
+> rev 2.
+> **Created:** 2026-12-18 · **Rev 2:** 2026-12-18 (PR #305 review
+> round) · **Baseline:** master `66b4bfe` (post-014)
 > **Source:** [005](005-setup-config-flow-platform-coverage.md) D5 — the
 > last direction-level area, scoped last by 005 rev 2 ("D5 — climate
 > last: the biggest job").
@@ -147,11 +153,16 @@ regardless of 0xB0; back to 0x30 → on + the 0xB0 mode.
   `_last_mode` (recorded via `_set_attrs` while heating) + IDLE action.
   Set on `_user_options` directly, NOT via the config entry — see
   finding F3; the property mapping (`climate.py:193-195/227-228`) is
-  what T3 exercises.
+  what T3 exercises. The same test re-runs `_set_attrs` after the
+  switch to `other` and pins that `'other'` is excluded from
+  `_last_mode` recording (`climate.py:323`) — review round, mutation
+  (d) in §8.
 - **F1 pin** — unknown byte 0x50: decodes to pychonet's `_int` fallback
   string `'Invalid setting'` (`epc_functions.py:108`); `hvac_action`
   takes the unknown branch (warning + IDLE) but `hvac_mode` returns the
-  raw string. Pinned as current behaviour; see finding F1.
+  raw string. The pin also asserts `_set_attrs` stores the raw string in
+  `_last_mode` (review-round extension — see finding F1). Pinned as
+  current behaviour.
 
 ### T4 — HEAT_COOL action compares set vs room (`:217-225`)
 
@@ -203,9 +214,13 @@ range) from TEMP_OPTIONS applied at startup; option overrides
 
 - `async_set_temperature(hvac_mode=heat, temperature=24)` → mode SET
   first (`{0x80, 0xB0}`), then `{0xB3: 0x18}`.
-- `.5` setpoint through a real SET: current target 21 °C, request 22.5
-  → `{0xB3: 0x17}` (23, directionally up — 010's path consumed by a
-  setter, not re-pinned as arithmetic).
+- `.5` setpoints through a real SET, **both directions**: current
+  target 21 °C, request 22.5 → `{0xB3: 0x17}` (23, directionally up);
+  then current 25 °C, request 22.5 → `{0xB3: 0x16}` (22, down). The
+  downward case is the one plain half-up rounding cannot produce
+  (`floor(22.5 + 0.5) = 23`) — review round, mutation (c) in §8. The
+  arithmetic itself stays 010's; T9 only pins that a setter consumes
+  the directional branch.
 - `async_set_fan_mode("high")` → `{0xA0: 0x36}`;
   `async_set_preset_mode("silent")` → `{0xB2: 0x43}`;
   `async_set_humidity(60)` → `{0xB4: 0x3c}`.
@@ -230,7 +245,9 @@ range) from TEMP_OPTIONS applied at startup; option overrides
 ### T12 — `_set_attrs` / `_last_mode` (`:312-324`)
 
 Records the mode only when ON and not `auto`/`other`; ON+heat records
-HEAT; ON+auto and OFF leave the previous value.
+HEAT; ON+auto and OFF leave the previous value. The `other` exclusion
+is pinned in T3's as_idle test (review round), where `_set_attrs` runs
+on the `other` state.
 
 ## 5. Out of scope
 
@@ -254,9 +271,13 @@ HEAT; ON+auto and OFF leave the previous value.
   `'Invalid setting'` (`epc_functions.py:108`); `hvac_mode`
   (`climate.py:198-199`) returns it verbatim — a `HVACMode`-typed
   property yielding a raw string the HA UI cannot map (`hvac_action`
-  handles the same input safely: warning + IDLE). Pinned as current
-  behaviour (`test_finding_unknown_mode_byte`); a fix (map unknown
-  modes to OFF or IDLE-consistent values) is a follow-up proposal.
+  handles the same input safely: warning + IDLE). Review-round
+  extension: `_set_attrs` excludes only `auto`/`other` (`climate.py:323`),
+  so it also stores the raw string in `_last_mode` — which matters once
+  F3 is fixed and `as_idle` can return it; the pin asserts this too.
+  Pinned as current behaviour (`test_finding_unknown_mode_byte`); a fix
+  (map unknown modes to OFF or IDLE-consistent values) is a follow-up
+  proposal.
 - **F2 — horizontal-swing list insertions are not gated on 0xA5.**
   `climate.py:538-547` prepends `auto-horiz`/`horiz`/`vert-horiz`
   whenever 0xA1/0xA3 are settable, even when 0xA5 is absent — the
@@ -266,43 +287,73 @@ HEAT; ON+auto and OFF leave the previous value.
 - **F3 — startup coerces scalar USER_OPTIONS to False, killing
   `other_mode`.** `connectors.py:309-315` keeps only *list* option
   values; every scalar (notably `"other_mode": "as_idle"/"as_off"`,
-  written by the options flow at `config_flow.py:429`) lands as
-  `False` in `_user_options`. Consequence: the `as_idle` branches in
+  written by the options flow's dropdown at `config_flow.py:~545-565`;
+  `:429` is the initial `as_off` default in `async_step_finish`) lands
+  as `False` in `_user_options`. Consequence: the `as_idle` branches in
   `climate.py:193-195/227-228` are unreachable from a config entry —
   the feature is dead in production. Sibling of 013's F6 (option
   plumbing); **directed first fix-proposal candidate** alongside it.
   T3 therefore sets `_user_options` directly to exercise the property
   mapping itself.
+- **F4 — horizontal swing falls back to the vertical option list.**
+  `climate.py:533-534`: when `swing_horiz` is unset, the horizontal
+  list falls back to `ha_ui_swing` — the *vertical* option — producing
+  a horizontal list of vertical positions (e.g. `["vert-horiz",
+  "horiz", "auto-horiz", "upper", "central"]` with
+  `ha_ui_swing=["upper", "central"]`). Selecting `upper` as the
+  horizontal mode then raises `KeyError: 'upper'` in
+  `async_set_swing_horizontal_mode` (`AIRFLOW_HORIZ` has no vertical
+  key). Needs `swing_horiz` unset or empty, so many setups won't hit
+  it; removing the two fallback lines keeps all 31 tests green (no
+  test depends on the fallback). Recorded per the review; production
+  fix is a follow-up proposal — broken behaviour not pinned (013 F6
+  precedent).
 
 ## 7. Validation checklist
 
-- [x] Full suite green: `440 passed / 1 skipped` (baseline 409 + 31 new)
-      at branch head — `.venv/bin/python -m pytest tests -q`.
+- [x] Full suite green: `440 passed / 1 skipped` (baseline 409 + 31 new;
+      the review round strengthened existing tests, adding none) at
+      branch head — `.venv/bin/python -m pytest tests -q`.
 - [x] `.venv/bin/black --check tests/ custom_components/` — clean.
 - [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82` — 0.
 - [x] `python -m compileall -q custom_components tests` — clean.
 - [x] Tests-only: the diff touches `docs/` and `tests/` and no
-      production file (mutation demos reverted, `git status` clean
-      outside the new/edited test files).
+      production file (all four mutation demos reverted, `git status`
+      clean outside the new/edited test files).
 
 ## 8. Mutation demos (executed at baseline `66b4bfe`, reverted)
+
+Initial round:
 
 - **(a) exclusion-set drop** — remove `"horiz"` from the `_excluded`
   set (`climate.py:505-512`): `test_t6_swing_mode_priority` red — the
   derived-list assertion breaks (the list gains `"horiz"`, and the
   priority-3 fallback would return it). Reverted.
 - **(b) priority swap** — check 0xA3 before 0xA1 in `swing_mode`
-  (`climate.py:257-264`): T6 red at the priority-1 assertion.
+  (`climate.py:257-264`): `test_t6_swing_mode_priority` red at the
+  priority-1 assertion. Reverted.
+
+Review round (PR #305) — the reviewer's two surviving mutations, both
+now killed by the round's test fixes:
+
+- **(c) directional-branch disable** — `if abs(frac - 0.5) < 1e-9 ...`
+  → `if False ...` in `_normalize_settemp` (`climate.py:580`): T9 red
+  at the downward-phase assert (22.5 from 25 must floor to 22, not
+  half-up to 23). Killed by the review round's T9 extension. Reverted.
+- **(d) exclusion drop** — `("auto", "other")` → `("auto",)` in
+  `_set_attrs` (`climate.py:323`): T3's as_idle test red at the
+  `_last_mode` assert. Killed by the review round's T3 extension.
   Reverted.
 
-Both demos confirm T6 is the guard for the swing priority contract and
-the derivation order; neither mutation survived.
+All four demos confirm the pins guard the swing priority contract, the
+derivation order and the two mapping branches the review flagged; none
+survived.
 
 ## 9. Landing notes
 
-Spec and implementation ride together in one PR (AGENTS.md tests-only
-flow, 014 precedent). On review approval: flip the status header, move
-this file to `archive/`, and update the 005 rev-5 link plus the
-README index row — the same wrap-up 014's merge performed. F3 joins
-013's F6 as the directed fix-proposal candidates for the option
-plumbing.
+Spec and implementation rode together in one PR (AGENTS.md tests-only
+flow, 014 precedent). Review approved with two test fixes, landed in
+the review-round commit; the §9 wrap-up is done: status flipped, this
+file archived, 005 rev-5 link and README index row refreshed. F3 (with
+F4) joins 013's F6 as directed fix-proposal candidates for the option
+plumbing and the swing-list derivation.
