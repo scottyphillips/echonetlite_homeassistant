@@ -93,7 +93,8 @@ review; rev 3 refresh) are fixed here or deferred to a sweep.
 deferred out of this area so its spec stays tests-only.
 
 **Decision (rev 3):** spec'd — see [013](013-options-flow-schema-tests.md)
-(tests-only, T1-T6, findings F1-F5 report-only).
+(tests-only, T1-T6, findings F1-F6 report-only; 013 rev 2 per the PR #302
+review round).
 
 ## D4 — Sensor value pipeline (`sensor.py:96-230`, `EchonetSensor` at `:433+`)
 

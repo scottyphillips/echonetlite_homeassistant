@@ -1,7 +1,10 @@
 # Proposal 013: Options flow schema tests (005 D3)
 
 > **Status:** Proposed — tests-only spec, no production change.
-> **Created:** 2026-12-17 · **Source:** [005](005-setup-config-flow-platform-coverage.md)
+> **Created:** 2026-12-17 · **Rev 2:** 2026-12-17 (PR #302 review round: F4
+> corrected — 0xB0 is the normal HVAC path, not an edge case; F6 added
+> report-only and deliberately not pinned; T1/T2b/T5 widened; probatio
+> import-order note) · **Source:** [005](005-setup-config-flow-platform-coverage.md)
 > rev 2 review guidance ("D3 … tests-only", style fixes deferred)
 > **Baseline:** master `615720b`
 > **Related:** [008](archive/008-sensor-value-pipeline-tests.md) — the D4 spec this
@@ -70,11 +73,19 @@ pychonet by name (`HomeAirConditioner.py:94-99`: `ENL_FANSPEED=0xA0`,
   `ConfigEntry` + capture stubs run `async_step_init` to completion with no
   event-loop bootstrap beyond `asyncio.run`, and every expectation below was
   confirmed against master `615720b`.
+- **Import order matters (HA 2026.12):** `homeassistant/__init__.py` calls
+  `install_as_voluptuous()`, shadowing the already-imported `voluptuous`
+  with probatio. Import `voluptuous` *after* the homeassistant/integration
+  imports so `vol.Invalid` resolves to the patched class — a stale binding
+  made before the shadowing will not catch the raised
+  `probatio.error.MultipleInvalid` (verified while drafting rev 2: the F6
+  repro and the temp-range checks raise through the patched stack).
 
 ### T1 — HVAC branch, full setmap
 
 Entry: one instance `eojgc=0x01`, `eojcc=0x30`,
-`setmap=[ENL_FANSPEED, ENL_AUTO_DIRECTION, ENL_SWING_MODE, ENL_AIR_VERT, ENL_AIR_HORZ]`,
+`setmap=[ENL_FANSPEED, ENL_AUTO_DIRECTION, ENL_SWING_MODE, ENL_AIR_VERT, ENL_AIR_HORZ, ENL_HVAC_MODE]`
+(rev 2: `ENL_HVAC_MODE` included — it is in the setmap of real HVACs, see F4),
 `options={}`. Assert:
 
 - Field set: `fan_settings`, `swing_mode`, `auto_direction`, `swing_vert`,
@@ -92,14 +103,27 @@ Entry: one instance `eojgc=0x01`, `eojcc=0x30`,
 - Temp defaults from `DEFAULT_CLIMATE_TEMPERATURES`: `min_temp_heat=16`,
   `max_temp_heat=30`, `min_temp_cool=18`, `max_temp_cool=27`,
   `min_temp_auto=16`, `max_temp_auto=30`; all six `vol.Required`.
-- `other_mode` default `"as_off"` (`:546`), dropdown selector of
-  `HVAC_MODE_OPTIONS` values.
+- `other_mode` (0xB0 ∈ setmap — the normal path, see F4): exactly **one**
+  field, a dropdown selector of `HVAC_MODE_OPTIONS` values, default
+  `"as_off"` (`:546`). The `USER_OPTIONS` loop (`:460-494`) inserts the key
+  first (list branch → `option_list[0]["value"]` = `"as_off"`); the
+  dropdown block's `dict.update` (`:549-565`) replaces **only the
+  validator** — the original key, its default and its field position
+  survive (verified on HA 2026.12.2). Assert the field count is 1.
 
 ### T2 — HVAC branch, minimal setmap
 
 `setmap=[ENL_FANSPEED]` only → `ha_swing_list` empty (`:497`): **no** swing
 fields, **no** `ha_ui_swing`; temps, `other_mode` and misc still present
 (they are unconditional within the branch).
+
+### T2b — swing without `ENL_AIR_VERT` (no keys popped; rev 2)
+
+`setmap=[ENL_SWING_MODE, ENL_AUTO_DIRECTION]` → `ha_swing_list` non-empty
+but the pop-list block (`:501-510`) is skipped (`ENL_AIR_VERT` ∉ setmap):
+`ha_ui_swing` default = **all 8 merged keys** — `{vert, horiz, vert-horiz,
+not-used, auto, non-auto, auto-vert, auto-horiz}` survive, including the
+ones the T1 pop-list removes (verified).
 
 ### T3 — AirCleaner branch
 
@@ -125,6 +149,10 @@ default (`:466-473`, `:511-514`, `:529-530`, `:547-548`, `:615`).
   hit-path via a monkeypatched table copy is out of scope.
 - `batch_size_max`: `vol.Coerce(int)` + `vol.Range(1, 30)` — `"12"` coerces
   to `12`; `0` and `31` raise `vol.Invalid`; default `10`.
+- Temperature fields enforce their `TEMP_OPTIONS` ranges (rev 2): for each
+  of the six, one value below `min` and one above `max` raises `Invalid`
+  (e.g. `min_temp_heat` range 10-25: `9` and `26`; bounds
+  `const.py:1486-1516`).
 - `force_polling`: `bool`, default `False` when unset.
 
 ### T6 — submit path and instance-less entry
@@ -151,16 +179,39 @@ recorded here and in the PR description, not fixed:
 - **F3 — unreachable empty-schema branch** (`:620`): `MISC_OPTIONS` always
   contributes three fields, so `data_schema_structure` is never empty and
   `not any(...)` never fires.
-- **F4 — `other_mode` double-construction** if `ENL_HVAC_MODE` (0xB0) ever
-  appears in an HVAC setmap: the `USER_OPTIONS` loop (`:460-494`) adds a
-  `multi_select` `other_mode` field whose `option_list` is a list of
-  value/label dicts, then the dropdown block (`:549-565`) silently replaces
-  the same key. Final result correct; construction confusing. (0xB0 is
-  normally excluded from setup via `NON_SETUP_SINGLE_ENTITY`,
-  `const.py:1350`.)
+- **F4 — `other_mode` double-construction is the *normal* path, and the
+  replacement keeps the original key** (`config_flow.py:460-494` vs
+  `:549-565`; rev 2 correction per the PR #302 review). Real HVACs carry
+  `ENL_HVAC_MODE` (0xB0) in their setmap whenever the operation mode is
+  settable — `enumerate_instances` stores the device's whole setmap
+  (`:230`, `:262`); `NON_SETUP_SINGLE_ENTITY` (`const.py:1347-1363`) only
+  suppresses duplicate *entity* setup in the platform modules and never
+  touches the config-entry data (rev 1 misread it as excluding 0xB0 from
+  the flow). The `USER_OPTIONS` loop therefore adds an `other_mode`
+  multi_select field first; the dropdown block's `dict.update` replaces
+  **only the validator** — voluptuous markers compare equal, so the
+  original key, its default and its field position survive (verified on
+  HA 2026.12.2: one field, dropdown, default `"as_off"`). The outcome is
+  correct because both construction paths compute the same default
+  (override-aware at `:466-473` and `:547-548`); the construction is
+  merely confusing. T1 pins the shipped result.
 - **F5 — HVAC vs AirCleaner default asymmetry**: `fan_settings` defaults to
   all option keys for HVAC (T1) but `[]` for AirCleaner (T3). Pinned on both
   sides; intent unknown.
+- **F6 — multi-instance `ha_ui_swing` mixes defaults and options**
+  (`config_flow.py:517-524`; rev 2, report-only per the PR #302 review).
+  Two HVAC instances in one entry both write the `ha_ui_swing` key:
+  `dict.update` keeps the **first** instance's key/default but the **last**
+  instance's validator options. Repro (verified on HA 2026.12.2; the
+  reviewer hit it on 2025.1.4): instances with setmaps `[0xA3, 0xA4]` then
+  `[0xA3]` — the surviving default is the first instance's 6 popped keys
+  (`upper` included) while the selector only allows the second instance's
+  4 swing keys, so `schema({})` raises `Invalid: upper is not a valid
+  option at 'ha_ui_swing'` — the form's own defaults fail validation and
+  the user cannot save the options without editing that field. Probably
+  uncommon, but a real dead-end. **Deliberately not pinned** (the one
+  exception to §5.3): a behaviour that blocks the UI is a defect to fix in
+  a later proposal, not a contract to enshrine.
 
 ## 5. Design decisions
 
@@ -173,16 +224,19 @@ recorded here and in the PR description, not fixed:
 3. **Pin current behaviour, including surprises**, with the finding flagged
    in the test docstring (002/008 precedent): the all-keys `fan_settings`
    default (T1) and the `[]` AirCleaner default (T3) are both pinned. A
-   future fix must consciously update the pin.
+   future fix must consciously update the pin. **Exception (rev 2):** F6's
+   broken multi-instance behaviour is *not* pinned — see §4 F6.
 4. **Mutation verification instead of red→green** (tests-only batch; 008's
    S5 precedent): see §7.
 
 ## 6. Non-goals
 
-- No production change (tests-only batch; F1-F5 are findings for a future
+- No production change (tests-only batch; F1-F6 are findings for a future
   fix proposal). The deferred style fixes (misplaced docstring `:372`,
   `str.strip` `:182`) stay out per 005 rev 2.
 - No `async_step_misc` coverage (dead code — F1).
+- No fix for F6 (multi-instance `ha_ui_swing` default/options mix) — a
+  later proposal; F6 is recorded and left unpinned here.
 - No `ConfigFlow.async_step_user` / `init_discover` / IP-change logic — that
   is 005 D2 territory.
 - No `async_setup_entry` budgets / two-pass setup — that is 005 D1.
