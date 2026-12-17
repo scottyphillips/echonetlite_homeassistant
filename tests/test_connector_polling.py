@@ -16,12 +16,13 @@ baseline. pychonet 2.8.2 semantics verified while writing these tests:
   or dropped batches reach ``poll_pychonet`` through its TimeoutError
   catch (connectors.py:805-817), not the ``is False`` branch — both log
   the same "skipping batch" warning.
-* ``update()`` converts pychonet's queue-busy ``None`` into a cached-state
-  dict before the connector sees it, and a single-EPC update returns the
-  bare decoded value (EchonetInstance.py:289-290). The batch loop's
-  ``is None``/``is False`` branches are therefore defensive; T3/T4 pin
-  the documented contract at unit level per proposal decision 3 (PR
-  finding F2).
+* ``update()`` returns a cached-state dict for multi-EPC batches and the
+  bare decoded value for single-EPC batches (EchonetInstance.py:289-290);
+  a bare ``None`` only comes from a single EPC that yielded no value, so
+  the batch loop's ``is None``/``is False`` branches are defensive at
+  unit level. T3/T4 pin the connector-side contract per proposal 003
+  decision 3; proposal 007 F2 corrected the cause attribution the
+  original "queue busy" wording got wrong.
 * pychonet's reply-wait loop is tick-based (``range(message_timeout)`` x
   ``asyncio.sleep(0.1)``, echonetapiclient.py:379-404) — no
   ``time.monotonic`` deadlines — so tests control elapsed time through
@@ -31,12 +32,14 @@ baseline. pychonet 2.8.2 semantics verified while writing these tests:
   expected and kept; only Wire-dropped requests are kept short via
   ``api.configure(message_timeout=3)`` (proposal decision 2).
 
-Findings reported in the PR body (no production changes, per the review
-note): F1 ``poll_pychonet``'s ``best_effort`` parameter is dead; F2 the
-batch loop's ``is None``/``is False`` branches are unreachable via
-``update()`` and the singleton "queue busy" debug wording is imprecise;
-F3 the MPC formula's ``max()`` can pick a new size above the
-demonstrated capacity.
+Findings from the PR #289 review were originally reported in the PR body
+(no production changes then, per the review note) and have since landed
+via proposal 007: F1 removed ``poll_pychonet``'s dead ``best_effort``
+parameter and its misleading docs; F2 corrected the batch loop's
+``is None``/``is False`` cause attribution and the "queue busy" log
+wording; F3 replaced the MPC formula so the new batch size is the
+(floored) demonstrated capacity. Proposal 007 F4 added the targeted-poll
+verification guards in the F4 section below.
 """
 
 import asyncio
@@ -238,17 +241,18 @@ async def test_t2_all_batches_nakd_raises_device_timeout(wire, make_connector, p
 
 @pytest.mark.asyncio
 async def test_t3_queue_busy_none_is_cache_serve(make_connector, caplog):
-    """A polled ``update()`` returning None — pychonet's client-side
-    ``_waiting`` busy gate (echonetapiclient.py:336-348), which Wire
-    cannot produce because nothing is sent — is a silent cache-serve:
-    the batch is skipped, other data is returned, no raise, debug logged
-    (connectors.py:819-827).
+    """A polled ``update()`` returning None is a silent cache-serve: the
+    batch is skipped, other data is returned, no raise, debug logged
+    (connectors.py:819-827 at baseline). Production reachability
+    (proposal 007 F2): a bare None only comes from a single-EPC request
+    whose EPC yielded no value (missing state entry, no lookup-table
+    entry, or a None decoder result) — a multi-EPC batch always returns
+    a dict, so this stub's 2-EPC None is a shape neither Wire nor
+    production can produce.
 
-    Unit-level stub per proposal decision 3: pychonet 2.8.2's update()
-    converts a busy None into a cached-state dict before the connector
-    sees it (EchonetInstance.py:215), so this pins the connector's
-    documented contract (poll_pychonet docstring :757-765). PR finding
-    F2.
+    Unit-level stub per proposal 003 decision 3: it pins the
+    connector-side contract (poll_pychonet's return-values note) rather
+    than a shape pychonet 2.8.2 can emit. PR finding F2.
     """
     connector = make_connector()
     calls = []
@@ -262,7 +266,7 @@ async def test_t3_queue_busy_none_is_cache_serve(make_connector, caplog):
     data = await connector.poll_pychonet(batches_override=[[0x80, 0xA0], [0xF2, 0xF3]])
     assert data == {0x80: b"\x30", 0xA0: b"\x41"}
     assert calls == [[0x80, 0xA0], [0xF2, 0xF3]]
-    assert "queue busy for EPCs [242, 243]" in caplog.text  # decimal, %s
+    assert "got no value for EPCs [242, 243]" in caplog.text  # decimal, %s
 
 
 # ---------------------------------------------------------------- T4 ----
@@ -336,13 +340,12 @@ async def test_t4_singleton_not_in_full_list_is_skipped(wire, make_connector):
 async def test_t5_mpc_capacity_two_shrinks_to_three_at_batch_size_four(
     mpc_connector,
 ):
-    """Capacity 2 at batch size 4: ``max(2, MIN_UPDATE_BATCH_SIZE, 4 - 1)``
-    = max(2, 3, 3) = 3 (connectors.py:515-517) — at this batch size the
-    MIN floor and the ``batch_size_max - 1`` term tie, so this test does
+    """Capacity 2 at batch size 4: ``max(2, MIN_UPDATE_BATCH_SIZE)`` = 3
+    (proposal 007 F3's formula) — the MIN floor binds, so this test does
     not discriminate the floor; its unique effect is covered by
-    test_t5_mpc_min_floor_refuses_to_shrink. With the default 10,
-    capacity 2 would yield 9, above the demonstrated capacity (PR
-    finding F3).
+    test_t5_mpc_min_floor_refuses_to_shrink. Under the old formula's
+    ``batch_size_max - 1`` term, capacity 2 at the default 10 would have
+    yielded 9, above the demonstrated capacity (PR finding F3).
     """
     connector, updates = mpc_connector
     connector._user_options[CONF_BATCH_SIZE_MAX] = 4
@@ -357,13 +360,12 @@ async def test_t5_mpc_capacity_two_shrinks_to_three_at_batch_size_four(
 @pytest.mark.asyncio
 async def test_t5_mpc_min_floor_refuses_to_shrink(mpc_connector):
     """The MIN_UPDATE_BATCH_SIZE floor is the only thing preventing a
-    shrink below 3: at batch size 3 with capacity 2,
-    ``max(2, 3, 3 - 1)`` = 3 >= 3 → UpdateFailed "rejected batch even at
-    minimum size" and nothing persisted (connectors.py:515-522). Without
-    the floor term, max(2, 2) = 2 would shrink below the minimum and
-    this test fails. The floor changes the result only for batch sizes
-    <= 3 — at 4 it ties with the ``bs - 1`` term (see the preceding
-    test); PR finding F3.
+    shrink below 3: at batch size 3 with capacity 2, ``max(2, 3)`` = 3 >=
+    3 → UpdateFailed "rejected batch even at minimum size" and nothing
+    persisted (connectors.py:515-522 at baseline). Without the floor term,
+    max(2, 2) = 2 would shrink below the minimum and this test fails. The
+    floor binds for every capacity <= 3 regardless of the current batch
+    size; PR finding F3.
     """
     connector, updates = mpc_connector
     connector._user_options[CONF_BATCH_SIZE_MAX] = 3
@@ -374,15 +376,33 @@ async def test_t5_mpc_min_floor_refuses_to_shrink(mpc_connector):
     assert updates == []
 
 
+@pytest.mark.parametrize("capacity", [0, 1, 2])
 @pytest.mark.asyncio
-async def test_t5_mpc_capacity_far_below_lands_one_below_current(mpc_connector):
-    """Capacity 1 with the default batch size 10: max(1, 3, 9) = 9 — the
-    ``batch_size_max - 1`` term binds ("one below current at most",
-    proposal 003 T5)."""
+async def test_t5_mpc_capacity_far_below_lands_at_min_floor(mpc_connector, capacity):
+    """Capacity far below the default batch size 10 lands on the
+    MIN_UPDATE_BATCH_SIZE floor in a single step: ``max(capacity, 3)`` = 3
+    for capacities 0/1/2 (proposal 007 F3). The old formula's
+    ``batch_size_max - 1`` term dominated instead — e.g. max(1, 3, 9) = 9,
+    a size the device never demonstrated it can handle — and only
+    converged one shrink per failed cycle. Capacity 0 covers the
+    proposal's optional floor edge."""
     connector, updates = mpc_connector
-    _stub_poll(connector, EchonetMaxOpcError(1), {0x80: b"\x30"})
+    _stub_poll(connector, EchonetMaxOpcError(capacity), {0x80: b"\x30"})
     data = await connector._async_update_data()
-    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 9}
+    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 3}
+    assert data[0x80] == b"\x30"
+
+
+@pytest.mark.asyncio
+async def test_t5_mpc_jumps_straight_to_capacity(mpc_connector):
+    """The one-step jump (proposal 007 F3): capacity 4 at the default
+    batch size 10 lands on 4 in a single cycle. The old formula picked
+    max(4, 3, 9) = 9 — above the demonstrated capacity — and needed four
+    failed cycles to converge."""
+    connector, updates = mpc_connector
+    _stub_poll(connector, EchonetMaxOpcError(4), {0x80: b"\x30"})
+    data = await connector._async_update_data()
+    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 4}
     assert data[0x80] == b"\x30"
 
 
@@ -434,7 +454,7 @@ async def test_t5_mpc_retry_succeeds_under_single_semaphore_acquire(
     assert semaphore.acquires == 1
     assert not semaphore.locked()
     assert len(rebuilds) == 1
-    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 9}
+    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 5}
     assert data[0x80] == b"\x30"
 
 
@@ -446,7 +466,7 @@ async def test_t5_mpc_retry_failure_raises_update_failed(mpc_connector):
     _stub_poll(connector, EchonetMaxOpcError(5), DeviceTimeoutError("device gone"))
     with pytest.raises(UpdateFailed, match="Retry failed after MPC adjustment"):
         await connector._async_update_data()
-    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 9}
+    assert updates[-1][1]["options"] == {CONF_BATCH_SIZE_MAX: 5}
 
 
 # ---------------------------------------------------------------- T6 ----
@@ -587,12 +607,13 @@ async def test_t7_reconcile_fires_after_interval(wire, make_connector):
 async def test_t7_reconcile_failure_never_fails_the_host_cycle(
     wire, make_connector, caplog
 ):
-    """A reconciliation poll that fails is best-effort: the host cycle
+    """A reconciliation poll that fails is absorbed: the host cycle
     returns the regular data, the clock still advances (``finally``,
-    connectors.py:658-661), and the next cycle does not retry
-    immediately. Note: ``best_effort=True`` does NOT absorb the
-    all-batches DeviceTimeoutError (PR finding F1) — the surrounding
-    ``except Exception`` does (:644-657)."""
+    connectors.py:658-661 at baseline), and the next cycle does not retry
+    immediately. Note: the absorption is the surrounding ``except
+    Exception`` (:644-657 at baseline) — PR finding F1 removed the dead
+    ``best_effort=True`` argument that an earlier version of this note
+    (and the production comment) wrongly credited with the absorption."""
     connector = make_connector()
     await connector.startup()
     connector._last_statmap_reconcile = (
@@ -695,3 +716,102 @@ async def test_t8_empty_ntfmap_is_a_noop(make_connector, monkeypatch):
     )
     await connector.async_update_callback(isPush=True)
     assert touched == []
+
+
+# ---------------------------------------------------------------- F4 ----
+
+
+async def _run_verification(connector, monkeypatch, epcs, error):
+    """Run ``async_set_and_verify`` with ``_instance.update`` stubbed to
+    raise ``error``, and await the background verify() task.
+
+    The task is captured through ``hass.async_create_task`` so awaiting it
+    re-raises any escape: pre-fix, ``poll_pychonet_specific``'s bare
+    ``update()`` lets TimeoutError / EchonetMaxOpcError propagate through
+    verify() as an unhandled task exception (proposal 007 F4)."""
+
+    async def boom(epc_list, no_request=False):
+        raise error
+
+    connector._instance.update = boom
+    created = []
+
+    def capture(coro):
+        task = asyncio.ensure_future(coro)
+        created.append(task)
+        return task
+
+    monkeypatch.setattr(connector.hass, "async_create_task", capture)
+
+    async def set_coro():
+        return None
+
+    await connector.async_set_and_verify(epcs, set_coro())
+    (task,) = created
+    await task
+
+
+@pytest.mark.asyncio
+async def test_f4_verification_timeout_degrades_gracefully(
+    make_connector, monkeypatch, caplog
+):
+    """A genuine device timeout during post-set verification (update()
+    raises TimeoutError — it never returns False) must not escape the
+    background task: the "Targeted poll failed" warning fires, poll returns
+    {} so verify()'s ``if confirmed:`` skips the merge, and self.data /
+    listeners are untouched (proposal 007 F4 escape shape 1). Unit-level
+    stub per the proposal's test impact."""
+    connector = make_connector()
+    connector.data = {0x80: b"\x30", 0xA0: b"\x41"}
+    notified = []
+    monkeypatch.setattr(connector, "async_update_listeners", lambda: notified.append(1))
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    await _run_verification(
+        connector,
+        monkeypatch,
+        [0x80, 0xB0],
+        TimeoutError("Pychonet UDP request timeout."),
+    )
+    assert "Targeted poll failed for EPCs [128, 176]" in caplog.text
+    assert connector.data == {0x80: b"\x30", 0xA0: b"\x41"}
+    assert notified == []
+
+
+@pytest.mark.asyncio
+async def test_f4_verification_max_opc_degrades_gracefully(
+    make_connector, monkeypatch, caplog
+):
+    """A truncated verification (device rejects the batch size → update()
+    raises EchonetMaxOpcError, e.g. climate's dual-EPC [0x80, 0xB0] checks)
+    escapes the background task the same way as a timeout. Same graceful
+    contract: warning, no raise, data and listeners untouched. No batch-size
+    adjustment here — MPC belongs to the regular poll path (proposal 007
+    F4 escape shape 2)."""
+    connector = make_connector()
+    connector.data = {0x80: b"\x30", 0xA0: b"\x41"}
+    notified = []
+    monkeypatch.setattr(connector, "async_update_listeners", lambda: notified.append(1))
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    await _run_verification(connector, monkeypatch, [0x80, 0xB0], EchonetMaxOpcError(1))
+    assert "Targeted poll failed for EPCs [128, 176]" in caplog.text
+    assert connector.data == {0x80: b"\x30", 0xA0: b"\x41"}
+    assert notified == []
+
+
+# ---------------------------------------------------------------- F1 ----
+
+
+@pytest.mark.asyncio
+async def test_f1_setup_data_fetch_raises_on_all_nak_host(wire, make_connector):
+    """F1's optional pin: the setup fetch shares poll_pychonet's
+    unconditional all-batches DeviceTimeoutError raise, and setup has no
+    absorption — an all-NAK host fails entity setup loudly instead of
+    completing with empty data. The removed dead ``best_effort=True``
+    argument never changed this behaviour (no decision path read it);
+    this test pins the fail-loud contract the rewritten docstring claims.
+    """
+    connector = make_connector()
+    await connector.startup()
+    wire.nack = True
+    with pytest.raises(DeviceTimeoutError):
+        await connector.async_setup_data_fetch()

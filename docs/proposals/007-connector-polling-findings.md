@@ -1,6 +1,6 @@
 # 007 — Connector polling findings: dead `best_effort`, unreachable branches, MPC shrink formula, verification-timeout escape
 
-> **Status:** Proposed (rev. 2) — four independently approvable items (the 002 pattern). F1 and F2 are documentation/dead-code cleanups with no behaviour change; **F3 and F4 are runtime defects** and land test-first. Rev. 1 incorporated the first #290 review (F4 added; F2 points 2/4 corrected; F3 equivalence argument deleted, trade-off recorded, severity softened; F1 scope extended to the hyphenated "best-effort" docstrings). Rev. 2: F2 point 5 aligned with point 4; F3 arithmetic corrected (four failed cycles; seven shrinks below the floor) and the trade-off justification fixed; F4 extended to `EchonetMaxOpcError` (two guard tests).
+> **Status:** Approved (rev. 2) — four independently approvable items (the 002 pattern). F1 and F2 are documentation/dead-code cleanups with no behaviour change; **F3 and F4 are runtime defects** and land test-first. Rev. 1 incorporated the first #290 review (F4 added; F2 points 2/4 corrected; F3 equivalence argument deleted, trade-off recorded, severity softened; F1 scope extended to the hyphenated "best-effort" docstrings). Rev. 2: F2 point 5 aligned with point 4; F3 arithmetic corrected (four failed cycles; seven shrinks below the floor) and the trade-off justification fixed; F4 extended to `EchonetMaxOpcError` (two guard tests). Landing (2026-12-17): implemented together in a single PR on one branch, overriding the one-branch-per-item plan — see [Landing order](#landing-order).
 > **Created:** 2026-12-17
 > **Source:** F1-F3 from the review of PR #289 (proposal 003's tests-only suite, merged `a591e7d`) — reported 2026-12-17 and deliberately kept out of the tests-only PR; F4 found while reviewing this draft. Rolled up here so each item can be approved and landed on its own.
 > **Baseline:** master `55af803` — production code is identical to `1a49a3a` (003 added tests only), so every line reference below is unchanged from review time. Suite: 231 passed / 1 skipped. pychonet 2.8.2 in the Python 3.14 venv (pins: `requirements-dev.txt`, `manifest.json`).
@@ -166,4 +166,15 @@ Two guards, one per escape shape: stub `update()` to raise `TimeoutError` → as
 
 ## Landing order
 
-The items are independent (the 002 pattern); each lands on its own `fix/007-…` branch with a PR. Recommended order if all are approved: **F3 and F4 first** (the two runtime defects, test-first per the repo convention — either order between them), then F1 and F2 (docs-only; different regions of `connectors.py`, may land together or separately). F1/F2 need no new tests (behaviour-neutral; F2's wording fix updates T3's assertion in the same change); F3/F4 need their guards written and shown failing before the production change.
+The items are independent (the 002 pattern). Original recommendation: each lands on its own `fix/007-…` branch with a PR. Recommended order if all are approved: **F3 and F4 first** (the two runtime defects, test-first per the repo convention — either order between them), then F1 and F2 (docs-only; different regions of `connectors.py`, may land together or separately). F1/F2 need no new tests (behaviour-neutral; F2's wording fix updates T3's assertion in the same change); F3/F4 need their guards written and shown failing before the production change.
+
+**Superseded 2026-12-17 by explicit decision:** F1–F4 land **together in a single PR on one branch** (`fix/007-connector-polling-findings`), overriding the one-branch-per-item plan above. The items touch disjoint regions of `connectors.py` and a shared test file, so per-item branches added PR overhead without isolation value. The test-first sequence for the two runtime defects is preserved *inside* the PR as the commit order:
+
+1. F4 guards, shown failing
+2. F4 fix
+3. F3 test updates, shown failing
+4. F3 fix
+5. F1 cleanup (behaviour-neutral)
+6. F2 comment/log/docstring changes, with T3's assertion update
+
+The PR description carries the pre-fix failing test output for F3 and F4, and records F3's persistence trade-off (the conscious choice the Trade-off section above asks for: the one-step jump means an odd short response pins the device at the MIN floor until the option is changed, since MPC only fires on failure and never recovers upward).
