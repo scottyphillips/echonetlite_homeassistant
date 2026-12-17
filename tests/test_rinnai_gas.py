@@ -181,9 +181,12 @@ async def test_other_gas_meter_uses_standard_sensor(
 class StubRecorder:
     """The two Recorder members that the backfill path uses."""
 
-    def __init__(self, hass, db_ready=True):
+    def __init__(self, hass, db_ready=True, db_ready_error=None):
         self.async_db_ready = hass.loop.create_future()
-        self.async_db_ready.set_result(db_ready)
+        if db_ready_error is not None:
+            self.async_db_ready.set_exception(db_ready_error)
+        else:
+            self.async_db_ready.set_result(db_ready)
         self.jobs = 0
 
     async def async_add_executor_job(self, target, *args):
@@ -199,12 +202,20 @@ def stub_recorder(
     short_term=None,
     long_term=None,
     db_ready=True,
+    db_ready_error=None,
+    instance_error=None,
     error=None,
 ):
     """Serve the given statistics to _async_get_recorded_liters."""
     hass.config.components.add("recorder")
-    instance = StubRecorder(hass, db_ready)
-    monkeypatch.setattr(recorder, "get_instance", lambda _hass: instance)
+    instance = StubRecorder(hass, db_ready, db_ready_error)
+
+    def get_instance(_hass):
+        if instance_error is not None:
+            raise instance_error
+        return instance
+
+    monkeypatch.setattr(recorder, "get_instance", get_instance)
 
     def get_metadata(_hass, *, statistic_ids):
         assert statistic_ids == {ENTITY_ID}
@@ -296,6 +307,8 @@ async def test_upgrade_falls_back_to_long_term_statistics(
         ),
         pytest.param({"error": SQLAlchemyError("locked")}, id="database-error"),
         pytest.param({"error": RuntimeError("boom")}, id="non-db-error"),
+        pytest.param({"instance_error": RuntimeError("boom")}, id="instance-error"),
+        pytest.param({"db_ready_error": RuntimeError("boom")}, id="db-ready-error"),
     ],
 )
 @pytest.mark.parametrize("wire", [RINNAI_GAS_METER], indirect=True)
