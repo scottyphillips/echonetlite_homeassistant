@@ -52,6 +52,7 @@ import pytest
 import pytest_asyncio
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from pychonet.echonetapiclient import EchonetMaxOpcError
+from pychonet.HomeAirConditioner import ENL_AIR_VERT, ENL_FANSPEED, ENL_HVAC_MODE
 from pychonet.lib.functions import decodeEchonetMsg
 
 from custom_components.echonetlite import connectors
@@ -816,3 +817,55 @@ async def test_f1_setup_data_fetch_raises_on_all_nak_host(wire, make_connector):
     wire.nack = True
     with pytest.raises(DeviceTimeoutError):
         await connector.async_setup_data_fetch()
+
+
+# --------------------------------------------------------------- 016 F3 ----
+
+
+def _make_hvac_connector(make_connector):
+    """An HVAC-class connector over the (unused-by-startup) default Wire.
+
+    startup() does no wire I/O for this class — _discover_sharp_model
+    early-returns for anything but 0x01/0x35 — so the Sharp default
+    profile never answers; the same construction test_climate_traits's
+    make_climate exercises with a full poll on top."""
+    return make_connector(
+        eojgc=0x01,
+        eojcc=0x30,
+        manufacturer="Mitsubishi Electric",
+        host_product_code="MR-COIL",
+        ntfmap=[],
+        getmap=[0x80, 0x8C, 0xB0],
+        setmap=[0x80, 0xB0],
+    )
+
+
+@pytest.mark.asyncio
+async def test_f3_startup_other_mode_survives(make_connector):
+    """016 F3 startup half: the USER_OPTIONS application loop must not
+    coerce the scalar 'other_mode' option to False — the 'scalar' marker
+    routes it through HVAC_MODE_OPTIONS validation (016 §2). List
+    options keep the non-empty-list-or-False rule (regression pin).
+    Red pre-fix: startup stored False for every non-list value."""
+    connector = _make_hvac_connector(make_connector)
+    connector._entry.options = {
+        "other_mode": "as_idle",
+        "fan_settings": ["low"],
+        "swing_vert": [],
+    }
+    await connector.startup()
+    assert connector._user_options[ENL_HVAC_MODE] == "as_idle"
+    assert connector._user_options[ENL_FANSPEED] == ["low"]  # list unchanged
+    assert connector._user_options[ENL_AIR_VERT] is False  # empty list -> False
+
+
+@pytest.mark.asyncio
+async def test_f3_startup_unknown_scalar_coerces_to_false(make_connector):
+    """016 F3: an invalid scalar (hand-edited entry, legacy value) falls
+    back to False — today's coercion behaviour, now validated against
+    HVAC_MODE_OPTIONS instead of shape-inferred. Passes pre-fix too;
+    it pins the preserved fallback."""
+    connector = _make_hvac_connector(make_connector)
+    connector._entry.options = {"other_mode": "bogus"}
+    await connector.startup()
+    assert connector._user_options[ENL_HVAC_MODE] is False

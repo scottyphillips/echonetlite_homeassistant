@@ -36,11 +36,13 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.climate.const import ATTR_HVAC_MODE
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
 from pychonet.HomeAirConditioner import ENL_HVAC_MODE
 from pychonet.lib.const import SETC
 from pychonet.lib.functions import decodeEchonetMsg
 
+from custom_components.echonetlite import update_listener
 from custom_components.echonetlite.climate import (
     DEFAULT_FAN_MODES,
     DEFAULT_HVAC_MODES,
@@ -48,6 +50,7 @@ from custom_components.echonetlite.climate import (
     DEFAULT_SWING_HORIZ_MODES,
     EchonetClimate,
 )
+from custom_components.echonetlite.const import DOMAIN
 from helpers import HOME_AIR_CONDITIONER
 
 # Every test in this module talks to the HVAC family, not the Sharp default
@@ -170,6 +173,27 @@ def _climate_warnings(caplog):
     ]
 
 
+def _make_entry(entry_id, options):
+    """Real ConfigEntry for the 016 F3 update_listener probe — the 004 F1
+    harness pattern (tests/test_setup_budgets.py:71,
+    tests/test_unload_closure.py:57). The listener reads only
+    entry.options and entry.entry_id."""
+    return ConfigEntry(
+        data={},
+        discovery_keys={},
+        domain=DOMAIN,
+        entry_id=entry_id,
+        minor_version=1,
+        options=options,
+        pref_disable_new_entities=False,
+        source="user",
+        subentries_data=(),
+        title="016 F3 listener probe",
+        unique_id=None,
+        version=1,
+    )
+
+
 # ---------------------------------------------------------------------------
 # T1 — feature gating and static attributes in __init__
 # ---------------------------------------------------------------------------
@@ -271,30 +295,31 @@ async def test_t3_other_without_option_is_off(wire, make_connector):
 
 
 async def test_t3_other_as_idle_keeps_last_mode(wire, make_connector):
-    """With ENL_HVAC_MODE='as_idle' in _user_options, 'other' reports the
-    last concrete mode and IDLE action. _last_mode is recorded by
-    _set_attrs (construction runs it once; the test calls it again after
-    each wire change, exactly as _handle_coordinator_update would on a
-    real platform).
+    """With ENL_HVAC_MODE='as_idle', 'other' reports the last concrete
+    mode and IDLE action. _last_mode is recorded by _set_attrs
+    (construction runs it once; the test calls it again after each wire
+    change, exactly as _handle_coordinator_update would on a real
+    platform).
 
-    The option is set on _user_options directly, NOT via the config
-    entry: startup's USER_OPTIONS application coerces every non-list
-    option to False (connectors.py:312-315), so a scalar 'other_mode'
-    never arrives — finding F3 (015 §6), recorded for a follow-up fix
-    proposal rather than pinned here. The property mapping under test is
-    climate.py:193-195/227-228, which this exercises in full.
-    """
-    connector, entity = await make_climate(make_connector)
-    connector._user_options[ENL_HVAC_MODE] = "as_idle"
+    016 F3 flipped this test off the direct _user_options set (015 §4
+    recorded the direct-set as a workaround for finding F3): the option
+    now arrives through the config entry like every real setup —
+    make_climate seeds entry options BEFORE startup, exercising the
+    USER_OPTIONS application for real. The property mapping under test
+    is climate.py:193-195/227-228, which this exercises in full."""
+    connector, entity = await make_climate(
+        make_connector, options={"other_mode": "as_idle"}
+    )
+    assert connector._user_options[ENL_HVAC_MODE] == "as_idle"
     wire.mode = 0x43
     await refresh(connector)
     entity._set_attrs()
     assert entity._last_mode == HVACMode.HEAT
     wire.mode = 0x40
     await refresh(connector)
-    # 'other' is excluded from _last_mode recording (climate.py:323) —
-    # the review round's mutation (d): without the exclusion this would
-    # store 'other' and the as_idle read below would return it.
+    # 'other' is excluded from _last_mode recording — the 015 review
+    # round's mutation (d): without the exclusion this would store
+    # 'other' and the as_idle read below would return it.
     entity._set_attrs()
     assert entity._last_mode == HVACMode.HEAT
     assert entity.hvac_mode == HVACMode.HEAT
@@ -390,6 +415,63 @@ async def test_f1_off_decode_is_silent_and_unrecorded(wire, make_connector, capl
     entity._set_attrs()
     # 'off' is not recorded: _last_mode still holds the last running mode.
     assert entity._last_mode == HVACMode.HEAT
+
+
+# ---------------------------------------------------------------------------
+# 016 F3 — scalar option plumbing (entry path + update_listener)
+# ---------------------------------------------------------------------------
+
+
+async def test_f3_other_as_off_end_to_end(wire, make_connector):
+    """016 F3 end-to-end: 'as_off' — the initial entry value every
+    discovered entry carries — survives the config entry (the scalar
+    marker's validation accepts it) — 'other' reports OFF/OFF, the
+    default behaviour. Red pre-fix on the plumbing assertion: startup
+    coerced the scalar to False."""
+    connector, entity = await make_climate(
+        make_connector, options={"other_mode": "as_off"}
+    )
+    assert connector._user_options[ENL_HVAC_MODE] == "as_off"
+    wire.mode = 0x40  # 'other'
+    await refresh(connector)
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.hvac_action == HVACAction.OFF
+
+
+async def test_f3_update_listener_other_mode(wire, make_connector, fake_hass):
+    """016 F3 second site: __init__.update_listener stored scalar entry
+    values AS-IS (__init__.py:495-498) — 'bogus' landed in _user_options
+    unvalidated. The shared resolve_user_option helper makes the
+    listener agree with startup: 'bogus' -> False (the red pin; pre-fix
+    it stores 'bogus'), while a valid 'as_idle' survives (the
+    preserved-behaviour pin) and the as_idle read returns the last
+    concrete mode with IDLE action.
+
+    Harness: the real update_listener over the connector make_climate
+    built, registered under real ConfigEntry ids (004 F1 pattern). The
+    listener only touches connector._user_options and
+    _update_option_func: the flag-list change detection returns False
+    (the list resets each call, connectors.py:1019-1022) and
+    _make_batch_request_flags returns None, so no reload fires."""
+    connector, entity = await make_climate(make_connector)
+    instance = {"instance": {"eojgc": 1, "eojcc": 0x30}, "echonetlite": connector}
+    entry = _make_entry("f3-bogus", {"other_mode": "bogus"})
+    fake_hass.data[DOMAIN][entry.entry_id] = [instance]
+    assert await update_listener(fake_hass, entry) is None
+    assert connector._user_options[ENL_HVAC_MODE] is False
+    entry = _make_entry("f3-asidle", {"other_mode": "as_idle"})
+    fake_hass.data[DOMAIN][entry.entry_id] = [instance]
+    assert await update_listener(fake_hass, entry) is None
+    assert connector._user_options[ENL_HVAC_MODE] == "as_idle"
+    wire.mode = 0x43
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
+    wire.mode = 0x40
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity.hvac_mode == HVACMode.HEAT
+    assert entity.hvac_action == HVACAction.IDLE
 
 
 # ---------------------------------------------------------------------------
