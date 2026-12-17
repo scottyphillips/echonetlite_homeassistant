@@ -23,6 +23,7 @@ Proposal IDs are stable and never reused. Status values:
 | [004](004-review-findings-regressions-and-fixes.md) | Review findings: regressions and fixes | Approved | 2026-12-16 | Rev. 5: PR #288 review found one F1 regression (failed discovery leaked the host — `hosts_touched` now filled before `register_multicast`, + guarding test); cleared to merge otherwise. Implementation on `fix/004-unknown-eoc-guard`, PR #288. |
 | [005](005-setup-config-flow-platform-coverage.md) | Setup, config flow and platform coverage (direction-level) | Proposed | 2026-12-16 | Direction-level only — each area needs a scoping decision before it becomes a spec. |
 | [006](006-number-platform-hardening-and-regressions.md) | Number platform hardening and regressions | Implemented | 2026-12-16 | Merged via PR #286 (`4eb9f49`). F1 shared label-dict predicate (shape A, defect) + rev-2 guards in connectors.py/switch.py; F2/F3 regression guards; F4 deferred. |
+| [007](007-connector-polling-findings.md) | Connector polling findings: dead `best_effort`, unreachable branches, MPC shrink, verification-timeout escape | Proposed | 2026-12-17 | From the PR #289 review (findings F1-F3, deliberately report-only in the tests-only PR) + F4 (verification escapes: timeout and max-OPC) from the PR #290 review. Rev. 2. Four independently approvable items: F1/F2 are doc/dead-code cleanups (no behaviour change); F3 (MPC shrink formula, persistence trade-off recorded) and F4 — both runtime, test-first. |
 
 ## Process
 
