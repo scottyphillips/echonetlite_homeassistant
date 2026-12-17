@@ -1,14 +1,12 @@
-# This workflow lints and syntax-checks the integration. It mirrors the
+# This workflow lints, syntax-checks and tests the integration. It mirrors the
 # conventions used in the sibling pychonet repository's CI (flake8.yml):
 # ubuntu-24.04, checkout@v4, setup-python@v5 and the same flake8 gate.
 #
-# Deliberately lightweight: no Home Assistant install. The checks below are
-# fully static, so CI stays fast. The offline integration tests
-# (tests/test_sharp_fps42y.py) need the real `homeassistant` package and are
-# run locally before pushing:
-#   python -m venv .venv && .venv/bin/pip install homeassistant pytest \
-#       pytest-asyncio pychonet==2.8.2
-#   .venv/bin/python -m pytest tests -v
+# The `build` job is fully static (flake8 + byte-compile) and stays fast. The
+# `test` job installs requirements-dev.txt (the real `homeassistant` package and
+# friends) and runs the offline suite against the fake Wire UDP server — no HA
+# instance and no devices are needed. The hardware-gated `live` tests skip
+# themselves when ECHONETLIVE_HOST is unset, so CI needs no secrets.
 #
 # For more information see: https://docs.github.com/en/actions/using-workflows
 
@@ -45,3 +43,21 @@ jobs:
       run: |
         # Fail the build if any file cannot be compiled by Python 3.14.
         python -m compileall -q custom_components tests
+
+  test:
+
+    runs-on: ubuntu-24.04
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python 3.14
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.14"
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-dev.txt
+    - name: Run the offline test suite
+      run: |
+        python -m pytest tests -q

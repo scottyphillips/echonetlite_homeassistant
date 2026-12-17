@@ -1,7 +1,7 @@
 # AGENTS.md — orientation for AI coding agents
 
 ECHONET Lite integration for Home Assistant (`custom_components/echonetlite/`),
-built on `pychonet` (pinned 2.8.2 in `manifest.json`). All testing is offline:
+built on `pychonet` (pinned 2.8.3 in `manifest.json`). All testing is offline:
 a fake Wire UDP server in `tests/helpers.py` speaks real ECHONET Lite frames,
 so tests exercise the real pychonet stack — no HA instance, no devices.
 
@@ -28,16 +28,21 @@ so tests exercise the real pychonet stack — no HA instance, no devices.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest tests -v          # full suite (~90 s)
+.venv/bin/python -m pytest tests -v          # full suite (~100 s); CI test job
 .venv/bin/python -m pytest tests/test_sharp_fps42y.py -v   # Sharp standalone
 .venv/bin/black --check tests/ custom_components/          # formatting gate
 flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics  # CI hard gate
 python -m compileall -q custom_components tests            # CI compile check
 ```
 
-CI (`.github/workflows/python-app.yml`) is static-only: the flake8 hard gate
-above plus `compileall`; the test suite is run locally before pushing. Do not
-claim a gate is green without pasting its real output.
+CI (`.github/workflows/python-app.yml`) runs two jobs: `build` is static-only
+(the flake8 hard gate above plus `compileall`), and `test` installs
+`requirements-dev.txt` and runs the offline suite (`python -m pytest tests -q`)
+against the fake Wire server — no HA instance, no devices, and the hardware-
+gated `live` tests skip themselves when `ECHONETLIVE_HOST` is unset. Do not
+claim a gate is green without pasting its real output. Locally, bare
+`flake8 .` also scans `.venv/` (the repo carries no exclude config) — run it
+as `flake8 custom_components tests --count --select=E9,F63,F7,F82` instead.
 
 ## Standing conventions
 
@@ -52,14 +57,17 @@ claim a gate is green without pasting its real output.
 - Every claim in a proposal/PR/test-docstring must be reproducible by the
   command shown; counts drift, so state the baseline commit.
 
-## Known traps (verified against pychonet 2.8.2 — re-verify after version bumps)
+## Known traps (verified against pychonet 2.8.3 — re-verify after version bumps)
 
 1. **pychonet never counts failures for map EPCs (0x9D/0x9E/0x9F) or identity
    EPCs (0x83/0x8A/0x8C)** — a NAK on a batch containing one is treated as
    *success*, served from cache (`echonetapiclient.py` receiver). A Wire
    `nak_batches` entry only truly fails a batch when **every EPC in it is a
    data EPC** (Sharp: `[0xF2, 0xF3]`). Don't "fix" this in Wire — it mirrors
-   real device behaviour; select batches accordingly.
+   real device behaviour; select batches accordingly. Since 2.8.3 a reply is
+   only credited to a pending request when its host/EOJ/ESV match
+   (`response_esvs`); Wire echoes TID/SEOJ/ESV, so loopback correlation
+   holds (proposal 012).
 2. **pychonet's encoder rejects an unknown EOC before any frame is sent**
    (`buildEchonetMsg`, `pychonet/lib/functions.py`): unknown group or class
    raises `ValueError` from `getAllPropertyMaps`. Guard with
@@ -77,9 +85,6 @@ claim a gate is green without pasting its real output.
 ## Current work order
 
 Volatile state is *not* duplicated here — check `docs/proposals/README.md`
-and `git log --oneline -5`. Durable rule until it changes: **004 lands before
-003** — 004 fixes something that can hurt users (an unknown-EOC object blocks
-setup for every device at the host, and discovery re-runs on every setup).
-(The NAK batch finding came from 001's test work, not 004, and 003's
-connector tests never go through discovery — an earlier version of this rule
-gave those as reasons and was wrong.)
+(the index carries status, ordering and rationale) and `git log --oneline -5`.
+Rules that used to live here (e.g. "004 lands before 003", merged via PRs
+#288/#289) are deleted once spent — the index is the single source of truth.
