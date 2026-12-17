@@ -5,13 +5,13 @@
   "config_flow": true,
   "documentation": "https://www.github.com/scottyphillips/echonetlite_homeassistant",
   "requirements": [
-    "pychonet==2.8.2"
+    "pychonet==2.8.3"
   ],
   "dependencies": [],
   "codeowners": [
     "@scottyphillips",
     "@nao-pon"
   ],
-  "version":  "4.0.9",
+  "version":  "4.0.10",
   "iot_class": "local_polling"
 }

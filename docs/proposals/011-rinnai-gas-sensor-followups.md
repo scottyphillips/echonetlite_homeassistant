@@ -4,7 +4,7 @@
 > **Created:** 2026-12-17
 > **Source:** Review of PR #281 (leonunix, "Fix Rinnai gas usage spikes after reconnect"), merged as `53aa1e7` on 2026-12-17 at the maintainer's direction. The PR landed **without a prior proposal doc** — a deviation from the proposal-first rule, recorded here so the index stays accurate. The review hand-verified the `advance()` state machine against both scenarios, checked the pychonet side (`GasMeter` 0xE0 → `_int`; manufacturer 0x000059 → `"Rinnai"`, `pychonet/lib/const.py:146`) and the HA recorder/statistics API usage against the installed core (2026.12.2), and ran the full suite at the merge baseline. The items below are the residual findings.
 > **Baseline:** master `53aa1e7` — suite 358 passed / 1 skipped (`.venv/bin/python -m pytest tests -q`, ~101 s). The merge tree is byte-identical to the reviewed PR head `2c9778e` (`git diff 2c9778e 53aa1e7` is empty). pychonet 2.8.2 and HA 2026.12.2 in the Python 3.14 venv (pins: `requirements-dev.txt`, `manifest.json`).
-> **Related:** [007](007-connector-polling-findings.md) (findings-proposal structure), [008](008-sensor-value-pipeline-tests.md) (the value pipeline `RinnaiGasSensor` bypasses).
+> **Related:** [007](archive/007-connector-polling-findings.md) (findings-proposal structure), [008](archive/008-sensor-value-pipeline-tests.md) (the value pipeline `RinnaiGasSensor` bypasses).
 
 Three findings and one record-only note. The items are independent (the 002 pattern). Each section gives severity, the verified problem with line references and a reproduce command, options with a recommendation, and the test impact. All line references were verified at the baseline commit.
 

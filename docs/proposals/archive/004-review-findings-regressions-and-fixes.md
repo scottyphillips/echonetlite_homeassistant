@@ -1,6 +1,6 @@
 # Proposal 004: Review findings — regressions and fixes
 
-> **Status:** Approved (rev. 5 — 2026-12-16. Rev. 5: Claude's PR #288 review
+> **Status:** Implemented (rev. 5 — merged via PR #288, `1a49a3a`, 2026-12-17. Rev. 5: Claude's review
 > found one F1 regression — `hosts_touched` was only filled in Pass 1, so a
 > setup that *failed* in discovery leaked the host (master's closure read the
 > already-assigned `host`). Addendum + guarding test applied; everything else

@@ -756,7 +756,8 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         Returns:
             A dictionary of EPC codes and their current values.
 
-        Note on pychonet 2.8.2 return values (proposal 007 F2):
+        Note on pychonet return values (proposal 007 F2; contract re-verified
+        at the 2.8.3 uplift, proposal 012):
             dict   — multi-EPC request: one entry per requested EPC, decoded
                      or hex from pychonet's state cache; None where the EPC
                      yielded no value
@@ -838,7 +839,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             if batch_data is False:
                 if no_request:
                     continue
-                # Defensive: unreachable via pychonet 2.8.2 — update() raises
+                # Defensive: unreachable via pychonet 2.8.3 — update() raises
                 # TimeoutError on a genuine timeout instead of returning
                 # False (see the catch above). Kept in case the library
                 # contract changes (proposal 007 F2).
@@ -930,7 +931,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                     hex(epc),
                 )
             elif singleton_data is False:
-                # Defensive: unreachable via pychonet 2.8.2 — update() raises
+                # Defensive: unreachable via pychonet 2.8.3 — update() raises
                 # TimeoutError instead of returning False.
                 _LOGGER.warning(
                     "Device at %s did not respond to singleton EPC %s",
@@ -971,7 +972,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             return {}
 
         if batch_data is False:
-            # Defensive: unreachable via pychonet 2.8.2 — update() raises
+            # Defensive: unreachable via pychonet 2.8.3 — update() raises
             # TimeoutError instead of returning False on a genuine timeout
             # (see the catch above). Kept in case the library contract
             # changes.

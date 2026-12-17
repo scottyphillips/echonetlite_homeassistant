@@ -4,11 +4,16 @@
 #
 # Verified 2026-12-16: homeassistant 2026.12.2, pytest 9.2.0,
 # pytest-asyncio 1.5.0, pychonet 2.8.2 on Python 3.14.10 — 160/160 tests pass.
+# Re-verified 2026-12-17 (proposal 012): pychonet 2.8.3 on the same venv —
+# 358 passed / 1 skipped (`.venv/bin/python -m pytest tests -q`, ~101 s).
 #
 # The pychonet pin mirrors custom_components/echonetlite/manifest.json;
 # after bumping the manifest, re-derive it with:
 #   python -c "import json; print([r for r in json.load(open('custom_components/echonetlite/manifest.json'))['requirements'] if r.startswith('pychonet')][0])"
+# homeassistant is deliberately unpinned: local dev and CI both install the
+# latest HA, so a breaking release turns CI red at release time (early warning).
+# An unrelated HA update can also turn CI red — triage it rather than pin.
 homeassistant
 pytest
 pytest-asyncio
-pychonet==2.8.2
+pychonet==2.8.3

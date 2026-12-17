@@ -2,9 +2,9 @@
 
 > **Status:** Proposed — direction-level only. Rev 2 records the review scoping
 > guidance (below); each area still needs its own spec before implementation —
-> D4's is [008](008-sensor-value-pipeline-tests.md).
+> D4's is [008](archive/008-sensor-value-pipeline-tests.md).
 > **Created:** 2026-12-16 · **Rev 2:** 2026-12-17 (review scoping) · **Source:** December 2026 codebase review session
-> **Related:** [001](001-test-foundation.md) fixtures; [003](003-connector-polling-tests.md)
+> **Related:** [001](archive/001-test-foundation.md) fixtures; [003](archive/003-connector-polling-tests.md)
 > covers the connector internals this proposal deliberately excludes.
 
 ---
@@ -16,7 +16,7 @@ proposal as a block**, in this order:
 
 1. **D4 — sensor value pipeline** first: test the processors directly. "It
    affects the readings users see and requires almost no faking."
-   → spec: [008](008-sensor-value-pipeline-tests.md).
+   → spec: [008](archive/008-sensor-value-pipeline-tests.md).
 2. **D3 — options flow schema** next: also cheap. Keep it **tests-only** —
    the style findings (misplaced docstring at `config_flow.py:341`,
    `str.strip(x)` at `:180`) are deferred out of D3 so the batch stays
@@ -101,7 +101,7 @@ pure, covers the arithmetic and unit paths) or end-to-end through a constructed 
 (needs the 001 fixtures; covers wiring). Both have a place; processors first.
 
 **Decision (rev 2):** processors directly — see
-[008](008-sensor-value-pipeline-tests.md). The end-to-end (entity-wiring)
+[008](archive/008-sensor-value-pipeline-tests.md). The end-to-end (entity-wiring)
 half stays a possible follow-up.
 
 ## D5 — Climate platform (`climate.py`, 591 lines)

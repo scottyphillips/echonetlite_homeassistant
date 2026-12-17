@@ -1,10 +1,11 @@
 # Proposal 008: Sensor value pipeline processor tests (005 D4)
 
-> **Status:** Proposed — spec materialising the 005 rev 2 review scoping for D4;
-> the tests-only implementation rides in the same PR and lands only on review approval.
+> **Status:** Implemented — merged via PR #294, `778cf38`, 2026-12-17. Spec
+> materialising the 005 rev 2 review scoping for D4; the tests-only
+> implementation rode in the same PR.
 > **Created:** 2026-12-17 · **Rev 2:** 2026-12-17 (PR #294 review: S5 drives
 > the real `get_attr_native_value` unbound, mutation-verified; duplicated
-> heading fixed) · **Source:** [005](005-setup-config-flow-platform-coverage.md)
+> heading fixed) · **Source:** [005](../005-setup-config-flow-platform-coverage.md)
 > rev 2 review guidance ("D4 … test the processors directly")
 > **Baseline:** master `bf0d3bc`
 > **Related:** [002](002-pure-function-tests.md) — precedent for a tests-only

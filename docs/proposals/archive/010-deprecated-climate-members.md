@@ -1,8 +1,8 @@
 # Proposal 010: Drop deprecated climate temperature members (issue #284)
 
-> **Status:** Proposed — compatibility fix requested in issue #284; the
-> implementation (code + tests + `hacs.json` bump) rides in the same PR and
-> lands only on review approval.
+> **Status:** Implemented — merged via PR #296, `f7630f2`, 2026-12-17.
+> Compatibility fix requested in issue #284; the implementation (code +
+> tests + `hacs.json` bump) rode in the same PR.
 > **Created:** 2026-12-17 · **Source:** issue
 > [#284](https://github.com/scottyphillips/echonetlite_homeassistant/issues/284)
 > (HA 2026.12 deprecation warnings), core PRs
