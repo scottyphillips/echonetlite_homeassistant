@@ -1,6 +1,6 @@
 # Proposal 002: Pure-function test batch
 
-> **Status:** Proposed (rev 2) — five independently approvable items; zero production code changes.
+> **Status:** Implemented (rev 2 — merged via PR #293, `0bd85a1`, 2026-12-17) — five independently approvable items; zero production code changes.
 > Rev 2 incorporates external review: P1 dead-branch direction corrected and two behaviour pins
 > added; P2 NumberDeviceClass branch-coverage claim withdrawn; P5 scoped down to the remaining
 > gaps in `tests/test_epc_function_guards.py`; stale line references refreshed.
