@@ -28,7 +28,7 @@ so tests exercise the real pychonet stack — no HA instance, no devices.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest tests -v          # full suite (~90 s)
+.venv/bin/python -m pytest tests -v          # full suite (~100 s)
 .venv/bin/python -m pytest tests/test_sharp_fps42y.py -v   # Sharp standalone
 .venv/bin/black --check tests/ custom_components/          # formatting gate
 flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics  # CI hard gate
@@ -37,7 +37,9 @@ python -m compileall -q custom_components tests            # CI compile check
 
 CI (`.github/workflows/python-app.yml`) is static-only: the flake8 hard gate
 above plus `compileall`; the test suite is run locally before pushing. Do not
-claim a gate is green without pasting its real output.
+claim a gate is green without pasting its real output. Locally, bare
+`flake8 .` also scans `.venv/` (the repo carries no exclude config) — run it
+as `flake8 custom_components tests --count --select=E9,F63,F7,F82` instead.
 
 ## Standing conventions
 
@@ -80,9 +82,6 @@ claim a gate is green without pasting its real output.
 ## Current work order
 
 Volatile state is *not* duplicated here — check `docs/proposals/README.md`
-and `git log --oneline -5`. Durable rule until it changes: **004 lands before
-003** — 004 fixes something that can hurt users (an unknown-EOC object blocks
-setup for every device at the host, and discovery re-runs on every setup).
-(The NAK batch finding came from 001's test work, not 004, and 003's
-connector tests never go through discovery — an earlier version of this rule
-gave those as reasons and was wrong.)
+(the index carries status, ordering and rationale) and `git log --oneline -5`.
+Rules that used to live here (e.g. "004 lands before 003", merged via PRs
+#288/#289) are deleted once spent — the index is the single source of truth.
