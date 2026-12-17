@@ -184,7 +184,7 @@ recorded here and in the PR description, not fixed:
   `:549-565`; rev 2 correction per the PR #302 review). Real HVACs carry
   `ENL_HVAC_MODE` (0xB0) in their setmap whenever the operation mode is
   settable — `enumerate_instances` stores the device's whole setmap
-  (`:230`, `:262`); `NON_SETUP_SINGLE_ENTITY` (`const.py:1347-1363`) only
+  (`:230`, `:262`); `NON_SETUP_SINGLE_ENTITY` (`const.py:1347-1377`) only
   suppresses duplicate *entity* setup in the platform modules and never
   touches the config-entry data (rev 1 misread it as excluding 0xB0 from
   the flow). The `USER_OPTIONS` loop therefore adds an `other_mode`
@@ -204,11 +204,12 @@ recorded here and in the PR description, not fixed:
   `dict.update` keeps the **first** instance's key/default but the **last**
   instance's validator options. Repro (verified on HA 2026.12.2; the
   reviewer hit it on 2025.1.4): instances with setmaps `[0xA3, 0xA4]` then
-  `[0xA3]` — the surviving default is the first instance's 6 popped keys
-  (`upper` included) while the selector only allows the second instance's
-  4 swing keys, so `schema({})` raises `Invalid: upper is not a valid
-  option at 'ha_ui_swing'` — the form's own defaults fail validation and
-  the user cannot save the options without editing that field. Probably
+  `[0xA3]` — the surviving default is the **6 keys left after the first
+  instance's pop** (`upper` included) while the selector only allows the
+  second instance's 4 swing keys, so `schema({})` raises `Invalid: upper is
+  not a valid option at 'ha_ui_swing'` — the form's own defaults fail
+  validation and the user cannot save the options without editing that
+  field. Probably
   uncommon, but a real dead-end. **Deliberately not pinned** (the one
   exception to §5.3): a behaviour that blocks the UI is a defect to fix in
   a later proposal, not a contract to enshrine.
