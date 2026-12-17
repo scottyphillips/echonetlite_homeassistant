@@ -215,3 +215,53 @@ def test_get_name_given_name_empty_string_returned_verbatim():
     """`given_name != None` — "" is a name and short-circuits (pinned
     decision from the proposal)."""
     assert get_name_by_epc_code(KNOWN_JGC, KNOWN_JCC, UNKNOWN_CODE, None, "") == ""
+
+
+# ---------------------------------------------------------------------------
+# P2 — get_unit_by_device_class (__init__.py:133-176)
+#
+# Rev-2 note: as of HA 2026.12.2 all nine shared NumberDeviceClass values
+# compare equal to their SensorDeviceClass counterparts (both are plain
+# strings), so the NumberDeviceClass variants do not cover separate
+# branches — this pins the mapping, not NumberDeviceClass branch coverage.
+# ---------------------------------------------------------------------------
+
+_UNIT_CASES = [
+    (
+        SensorDeviceClass.TEMPERATURE,
+        NumberDeviceClass.TEMPERATURE,
+        UnitOfTemperature.CELSIUS,
+    ),
+    (SensorDeviceClass.ENERGY, NumberDeviceClass.ENERGY, UnitOfEnergy.WATT_HOUR),
+    (SensorDeviceClass.POWER, NumberDeviceClass.POWER, UnitOfPower.WATT),
+    (
+        SensorDeviceClass.CURRENT,
+        NumberDeviceClass.CURRENT,
+        UnitOfElectricCurrent.AMPERE,
+    ),
+    (
+        SensorDeviceClass.VOLTAGE,
+        NumberDeviceClass.VOLTAGE,
+        UnitOfElectricPotential.VOLT,
+    ),
+    (SensorDeviceClass.HUMIDITY, NumberDeviceClass.HUMIDITY, PERCENTAGE),
+    (SensorDeviceClass.BATTERY, NumberDeviceClass.BATTERY, PERCENTAGE),
+    (SensorDeviceClass.GAS, NumberDeviceClass.GAS, UnitOfVolume.CUBIC_METERS),
+    (SensorDeviceClass.WATER, NumberDeviceClass.WATER, UnitOfVolume.CUBIC_METERS),
+]
+
+
+@pytest.mark.parametrize(
+    "device_class,expected",
+    [
+        pytest.param(sensor, unit, id=f"sensor-{sensor}")
+        for sensor, _number, unit in _UNIT_CASES
+    ]
+    + [
+        pytest.param(number, unit, id=f"number-{number}")
+        for _sensor, number, unit in _UNIT_CASES
+    ]
+    + [pytest.param("not_a_device_class", None, id="unrecognised")],
+)
+def test_get_unit_by_device_class(device_class, expected):
+    assert get_unit_by_device_class(device_class) == expected
