@@ -88,7 +88,14 @@ def regist_as_inputs(epc_function_data):
     """
     if epc_function_data:
         if type(epc_function_data) == list:
-            if type(epc_function_data[1]) == dict and len(epc_function_data[1]) > 1:
+            # len > 1 guard: some pychonet device classes define single-element
+            # lists (e.g. ElectricVehicleCharger 0xC5), so [1] must not be
+            # indexed unconditionally (proposal 006 F1).
+            if (
+                len(epc_function_data) > 1
+                and type(epc_function_data[1]) == dict
+                and len(epc_function_data[1]) > 1
+            ):
                 return True  # Switch or Select
             if callable(epc_function_data[0]) and epc_function_data[0] == _hh_mm:
                 return True  # Time
@@ -114,7 +121,8 @@ def regist_as_binary_sensor(epc_function_data):
     )
 
     if epc_function_data:
-        if type(epc_function_data) == list:
+        # len > 1 guard for single-element EPC_FUNCTIONS lists (006 F1).
+        if type(epc_function_data) == list and len(epc_function_data) > 1:
             if epc_function_data[1] in (
                 DICT_41_ON_OFF,
                 DICT_30_TRUE_FALSE,
@@ -331,18 +339,23 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             self._uid = f"{self._host}-{self._eojgc}-{self._eojcc}-{self._eojci}"
 
     async def async_setup_data_fetch(self) -> dict[int, Any]:
-        """Fetch initial data during setup using best-effort mode.
+        """Fetch initial data during setup.
 
-        Unlike _async_update_data, this method skips batches that time out
-        rather than raising DeviceTimeoutError. This allows setup to complete
-        even when a device silently drops requests for certain EPCs, trusting
-        the coordinator's regular polling to fill in the gaps.
+        Batches that time out are skipped, so setup can still complete from
+        partial responses when a device silently drops requests for certain
+        EPCs — but a total timeout (every polled batch failed) raises
+        DeviceTimeoutError: setup has no absorption, so an unresponsive
+        device fails entity setup loudly rather than completing with empty
+        data. Regular coordinator polling fills in any gaps.
 
         Returns:
             A dictionary of EPC codes and their current values.
+
+        Raises:
+            DeviceTimeoutError: If the device did not respond to any EPCs.
         """
         _LOGGER.debug(
-            "Setup data fetch (best_effort) for %s-%s-%s-%s",
+            "Setup data fetch for %s-%s-%s-%s",
             self._host,
             self._eojgc,
             self._eojcc,
@@ -351,9 +364,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         # Pass include_ntf=True so poll_pychonet uses the full EPC list
         # including STATMAP EPCs. This warms pychonet's _state cache for all
         # EPCs so push notification reads via no_request=True return real values.
-        return await self.poll_pychonet(
-            no_request=False, best_effort=True, include_ntf=True
-        )
+        return await self.poll_pychonet(no_request=False, include_ntf=True)
 
     async def _discover_sharp_model(self) -> None:
         """Read the air cleaner's model, not its HW-A04 node-profile model."""
@@ -500,13 +511,16 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
 
             except EchonetMaxOpcError as ex:
                 # Memory Pressure Control (MPC): Device rejected batch size, adjust and retry
-                # 1. Adjust batch size
+                # 1. Adjust batch size — jump straight to the (floored)
+                # demonstrated capacity in one step. The old
+                # "at most one below current" term (batch_size_max - 1)
+                # could pick a size above the demonstrated capacity and
+                # only converged one shrink per failed cycle
+                # (proposal 007 F3).
                 batch_size_max = self._user_options.get(
                     CONF_BATCH_SIZE_MAX, MAX_UPDATE_BATCH_SIZE
                 )
-                batch_data_len = max(
-                    ex.args[0], MIN_UPDATE_BATCH_SIZE, batch_size_max - 1
-                )
+                batch_data_len = max(ex.args[0], MIN_UPDATE_BATCH_SIZE)
 
                 if batch_data_len >= batch_size_max:
                     raise UpdateFailed(
@@ -598,8 +612,8 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         STATMAP_RECONCILE_INTERVAL seconds, so the traffic savings of the
         STATMAP-pruning optimisation are preserved.
 
-        A timeout here is treated as best-effort: it must not fail the
-        overall coordinator update, and the reconciliation clock still
+        A timeout here must not fail the overall coordinator update: the
+        surrounding except absorbs it, and the reconciliation clock still
         advances so a momentarily unreachable device doesn't retry this
         extra request every single cycle.
 
@@ -629,14 +643,13 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         try:
             recon_data = await self.poll_pychonet(
                 no_request=False,
-                best_effort=True,
                 batches_override=self._statmap_flag_batches,
             )
             merged.update(recon_data)
         except Exception as err:
-            # best_effort=True already absorbs genuine per-batch device
-            # timeouts inside poll_pychonet — this catches anything else
-            # unexpected so a reconciliation hiccup can never fail the
+            # poll_pychonet raises DeviceTimeoutError when every polled
+            # batch timed out; this catch absorbs that (and anything else
+            # unexpected) so a reconciliation hiccup can never fail the
             # regular poll cycle it's piggybacking on.
             _LOGGER.debug(
                 "ECHONETLite %s-%s-%s at %s: STATMAP reconciliation poll "
@@ -722,7 +735,6 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
     async def poll_pychonet(
         self,
         no_request: bool = False,
-        best_effort: bool = False,
         include_ntf: bool = False,
         batches_override: list[list[int]] | None = None,
     ) -> dict[int, Any]:
@@ -730,8 +742,6 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
 
         Args:
             no_request: If True, only return cached data without network request.
-            best_effort: If True, skip genuine device timeouts rather than raising
-                DeviceTimeoutError. Used during initial setup.
             include_ntf: If True, include STATMAP EPCs in the poll even when
                 CONF_FORCE_POLLING is False. Used during setup to warm pychonet's
                 _state cache so push notification reads via no_request=True
@@ -739,22 +749,26 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             batches_override: If given, poll exactly these batches instead of
                 the instance's regular poll list. Used for the low-frequency
                 STATMAP reconciliation poll (self._statmap_flag_batches),
-                which must go through the same timeout/best-effort handling
-                as a normal poll without being folded into the every-cycle
-                _update_flag_batches list.
+                which must go through the same timeout handling as a normal
+                poll (per-batch skip, all-batches DeviceTimeoutError) without
+                being folded into the every-cycle _update_flag_batches list.
 
         Returns:
             A dictionary of EPC codes and their current values.
 
-        Note on pychonet return values:
-            False  — request was sent but device did not respond (genuine timeout)
-            None   — pychonet _waiting queue was busy, request was not sent
-            dict   — success with EPC data
-            other  — success with single EPC value
+        Note on pychonet 2.8.2 return values (proposal 007 F2):
+            dict   — multi-EPC request: one entry per requested EPC, decoded
+                     or hex from pychonet's state cache; None where the EPC
+                     yielded no value
+            other  — single-EPC request: the bare value, or None when the
+                     EPC yielded no value (missing state entry, no
+                     lookup-table entry, or a None decoder result)
+            (a genuine device timeout RAISES TimeoutError instead of
+             returning False — caught per batch below)
 
-        None (queue busy) is treated as a cache-serve rather than an error,
-        matching the silent-skip behaviour of 3.9.0's @Throttle which also
-        silently returned stale data when the device was busy.
+        A bare None is treated as a cache-serve rather than an error: the
+        batch/EPC is skipped and the merged data keeps its previous
+        values, matching the silent-skip behaviour of 3.9.0's @Throttle.
         """
         update_data = {}
         timed_out_batches = []
@@ -809,10 +823,13 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                 continue
 
             if batch_data is None:
-                # pychonet _waiting queue was busy — another request in flight.
-                # Serve cached data silently, matching 3.9.0 @Throttle behaviour.
+                # A bare None can only come from a single-EPC request whose
+                # EPC yielded no value (missing state entry, no lookup-table
+                # entry, or a None decoder result) — a multi-EPC batch always
+                # returns a dict (proposal 007 F2). Serve cached data
+                # silently, matching 3.9.0 @Throttle behaviour.
                 _LOGGER.debug(
-                    "Device at %s queue busy for EPCs %s — serving cached data",
+                    "Device at %s got no value for EPCs %s — serving cached data",
                     self._host,
                     flags,
                 )
@@ -821,7 +838,11 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             if batch_data is False:
                 if no_request:
                     continue
-                # Track timed out batches regardless of best_effort.
+                # Defensive: unreachable via pychonet 2.8.2 — update() raises
+                # TimeoutError on a genuine timeout instead of returning
+                # False (see the catch above). Kept in case the library
+                # contract changes (proposal 007 F2).
+                # Track timed out batches.
                 # If we got some data from other batches we return what we
                 # have rather than raising — partial data is better than
                 # marking all entities unavailable. DeviceTimeoutError is
@@ -868,6 +889,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                 await asyncio.sleep(0.1)
 
             singleton_data = None
+            retry_exhausted = False
             for attempt in range(2):  # initial attempt + one retry
                 try:
                     singleton_data = await self._instance.update([epc], no_request)
@@ -882,6 +904,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                         )
                         await asyncio.sleep(0.2)
                     else:
+                        retry_exhausted = True
                         _LOGGER.warning(
                             "Device at %s did not respond to singleton EPC %s "
                             "after retry — serving cached data",
@@ -889,13 +912,26 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                             hex(epc),
                         )
 
+            if retry_exhausted:
+                # Both attempts timed out — the warning above already logged
+                # it and there is nothing to store. (Previously this fell
+                # through to the None branch below and double-logged as
+                # "queue busy", proposal 007 F2.)
+                continue
             if singleton_data is None:
+                # update() returned the bare None of a single-EPC request
+                # whose EPC yielded no value (missing state entry, no
+                # lookup-table entry, or a None decoder result —
+                # proposal 007 F2).
                 _LOGGER.debug(
-                    "Device at %s queue busy for singleton EPC %s — serving cached data",
+                    "Device at %s got no value for singleton EPC %s "
+                    "— serving cached data",
                     self._host,
                     hex(epc),
                 )
             elif singleton_data is False:
+                # Defensive: unreachable via pychonet 2.8.2 — update() raises
+                # TimeoutError instead of returning False.
                 _LOGGER.warning(
                     "Device at %s did not respond to singleton EPC %s",
                     self._host,
@@ -920,9 +956,25 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
 
         # We call the library update directly with the specific list
         # No 'no_request' logic here because the whole point is a fresh network hit
-        batch_data = await self._instance.update(epcs)
+        try:
+            batch_data = await self._instance.update(epcs)
+        except (TimeoutError, EchonetMaxOpcError):
+            # update() RAISES TimeoutError on a genuine device timeout (it
+            # never returns False), and a device that rejects the batch size
+            # raises EchonetMaxOpcError — left uncaught, both would escape
+            # the background verification task scheduled by
+            # async_set_and_verify as unhandled task exceptions. Degrade
+            # gracefully instead: warn and return {} so the verify() caller's
+            # `if confirmed:` skips the merge. No batch-size adjustment here
+            # — MPC belongs to the regular poll path.
+            _LOGGER.warning("Targeted poll failed for EPCs %s", epcs)
+            return {}
 
         if batch_data is False:
+            # Defensive: unreachable via pychonet 2.8.2 — update() raises
+            # TimeoutError instead of returning False on a genuine timeout
+            # (see the catch above). Kept in case the library contract
+            # changes.
             # We don't necessarily want to raise UpdateFailed here and mark
             # the whole device unavailable just because a targeted sniff failed.
             _LOGGER.warning("Targeted poll failed for EPCs %s", epcs)

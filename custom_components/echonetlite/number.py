@@ -11,6 +11,7 @@ from homeassistant.components.number import NumberEntity
 from .base_entity import EchonetEntity
 from pychonet.lib.eojx import EOJX_CLASS
 from . import get_name_by_epc_code
+from .epc_utils import is_label_decoded_epc
 from .const import (
     CONF_DISABLED_DEFAULT,
     DOMAIN,
@@ -35,6 +36,12 @@ async def async_setup_entry(hass, config, async_add_entities, discovery_info=Non
             set(entity["instance"]["setmap"])
             - NON_SETUP_SINGLE_ENTITY.get(eojgc, {}).get(eojcc, set())
         ):
+            # Skip EPCs that pychonet decodes to labels; select.py creates a
+            # select entity for them under the same condition.
+            if is_label_decoded_epc(
+                entity["echonetlite"]._instance.EPC_FUNCTIONS.get(op_code)
+            ):
+                continue
             if TYPE_NUMBER in _enl_op_codes.get(op_code, {}).keys():
                 entities.append(
                     EchonetNumber(
@@ -81,10 +88,7 @@ class EchonetNumber(EchonetEntity, NumberEntity):
             value = self.coordinator.data.get(self._code)
             if value is not None:
                 return int(value) - self._as_zero
-        # Fallback to connector data if coordinator data not available yet
-        value = self.coordinator._update_data.get(self._code)
-        if value is not None:
-            return int(value) - self._as_zero
+        # Coordinator data is not available until the first poll completes
         return None
 
     @property

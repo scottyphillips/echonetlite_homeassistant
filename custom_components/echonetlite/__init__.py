@@ -182,6 +182,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(update_listener))
     started = pytime.monotonic()
     host = None
+    # Proposal 004 F1: every host this entry's setup touches, so unload can
+    # unregister them all. The old closure read the free variable `host`,
+    # which Pass 1 reassigns per instance — only the last host was ever
+    # unregistered, leaving earlier hosts' _state and callbacks behind.
+    hosts_touched: set[str] = set()
     udp = None
     server = None
 
@@ -189,9 +194,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await async_discover_newhost(hass, host)
 
     def unload_config_entry():
-        if server is not None and host is not None:
-            _LOGGER.debug("ECHONETLite: unloading host %s from server state", host)
-            server.unregister_host(host)
+        if server is None:
+            return
+        for touched in sorted(hosts_touched):
+            _LOGGER.debug("ECHONETLite: unloading host %s from server state", touched)
+            server.unregister_host(touched)
 
     entry.async_on_unload(unload_config_entry)
 
@@ -225,6 +232,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
         # make sure multicast is registered with the local IP used to reach this host
+        # Proposal 004 F1 (PR #288 review): record the host BEFORE enumeration
+        # can raise — a setup that fails in discovery must still unregister it.
+        hosts_touched.add(host)
         server.register_multicast(host)
 
         try:
@@ -286,7 +296,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if "ntfmap" not in instance:
             instance["ntfmap"] = []
         echonetlite = None
-        host = instance["host"]
+        # Proposal 004 F1: per-instance address variable — do NOT reassign
+        # the outer one here; hosts_touched feeds the unload closure.
+        inst_host = instance["host"]
+        hosts_touched.add(inst_host)
         eojgc = instance["eojgc"]
         eojcc = instance["eojcc"]
         eojci = instance["eojci"]
@@ -297,7 +310,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         # Pre-populate instance state from stored configuration.
         server.register_instance(
-            host,
+            inst_host,
             eojgc,
             eojcc,
             eojci,
@@ -311,7 +324,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             eojgc,
             eojcc,
             eojci,
-            host,
+            inst_host,
             _remaining_setup_budget(started),
         )
         echonetlite = ECHONETConnector(instance, hass, entry)
@@ -322,7 +335,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 remaining = _remaining_setup_budget(started)
                 if remaining < INSTANCE_MIN_BUDGET:
                     raise ConfigEntryNotReady(
-                        f"Not enough setup time left to initialize ECHONET Lite instances for {host}"
+                        f"Not enough setup time left to initialize ECHONET Lite instances for {inst_host}"
                     )
 
                 per_try_budget = min(remaining, INSTANCE_MAX_BUDGET)
@@ -332,7 +345,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     eojgc,
                     eojcc,
                     eojci,
-                    host,
+                    inst_host,
                     retry,
                     per_try_budget,
                     remaining,
@@ -348,7 +361,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         eojgc,
                         eojcc,
                         eojci,
-                        host,
+                        inst_host,
                     )
                     break
 
@@ -364,13 +377,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         eojgc,
                         eojcc,
                         eojci,
-                        host,
+                        inst_host,
                         retry,
                         _remaining_setup_budget(started),
                     )
                     if retry == 3:
                         raise ConfigEntryNotReady(
-                            f"Initial update timed out for {host}"
+                            f"Initial update timed out for {inst_host}"
                         ) from ex
 
                     await asyncio.sleep(INSTANCE_RETRY_DELAY)
@@ -379,7 +392,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise
         except KeyError as ex:
             raise ConfigEntryNotReady(
-                f"IP address change was detected during setup of {host}"
+                f"IP address change was detected during setup of {inst_host}"
             ) from ex
 
         # Data fetched successfully — hold the coordinator until pass 2.
@@ -388,7 +401,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             eojgc,
             eojcc,
             eojci,
-            host,
+            inst_host,
         )
         coordinators.append((instance, echonetlite))
 
