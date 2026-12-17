@@ -1,6 +1,7 @@
 # Proposal 013: Options flow schema tests (005 D3)
 
-> **Status:** Proposed — tests-only spec, no production change.
+> **Status:** Approved — review complete via PR #302 (merge `3adc294`,
+> 2026-12-17); implementation queued. Tests-only spec, no production change.
 > **Created:** 2026-12-17 · **Rev 2:** 2026-12-17 (PR #302 review round: F4
 > corrected — 0xB0 is the normal HVAC path, not an edge case; F6 added
 > report-only and deliberately not pinned; T1/T2b/T5 widened; probatio
