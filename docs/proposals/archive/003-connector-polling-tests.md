@@ -1,6 +1,6 @@
 # Proposal 003: Connector polling test suite
 
-> **Status:** Approved (2026-12-16, rev. 1 — approved after two review rounds; runtime budget relaxed to ~15 s in rev. 1)
+> **Status:** Implemented (rev. 1 — merged via PR #289, `a591e7d`, 2026-12-17; approved after two review rounds; runtime budget relaxed to ~15 s in rev. 1)
 > **Created:** 2026-12-16 · **Source:** December 2026 codebase review session
 > **Related:** [001](001-test-foundation.md) provides the fixtures and the Wire batch-NAK
 > hook this suite needs.
@@ -151,7 +151,7 @@ pychonet's own suite, not here.)
 - No change to `connectors.py` — this proposal only adds tests. (Defects found while
   writing them become findings for [004](004-review-findings-regressions-and-fixes.md)-style
   proposals, not silent fixes.)
-- No coverage of `async_setup_entry`/config flow — that is [005](005-setup-config-flow-platform-coverage.md).
+- No coverage of `async_setup_entry`/config flow — that is [005](../005-setup-config-flow-platform-coverage.md).
 
 ## 5. Validation checklist
 

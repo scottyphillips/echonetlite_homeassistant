@@ -1,6 +1,6 @@
 # 012 — pychonet 2.8.3 uplift
 
-> **Status:** Proposed
+> **Status:** Implemented — merged via PR #299, `108082c`, 2026-12-17
 > **Created:** 2026-12-17
 > **Baseline:** master `8a7653f` — suite 358 passed / 1 skipped at pychonet 2.8.2 (`.venv/bin/python -m pytest tests -q`, 101.47 s). pychonet 2.8.3 (tag `0e8424d`, released 2026-12-17; local mirror `/home/scotty/Projects/echonet_pychonet/pychonet`) installed into the same Python 3.14 venv **before any code change**: suite 358 passed / 1 skipped (101.48 s). HA 2026.12.2 throughout.
 > **Related:** [007](007-connector-polling-findings.md) (the `update()` return-value contract, re-verified here), [006](006-number-platform-hardening-and-regressions.md) and [002](002-pure-function-tests.md) (single-element `EPC_FUNCTIONS` guards — premises change, guards stay), [001](001-test-foundation.md) (Wire fidelity, trap 6).
