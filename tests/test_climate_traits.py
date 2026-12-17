@@ -845,6 +845,45 @@ async def test_t11_horizontal_option_override(make_connector):
 
 
 # ---------------------------------------------------------------------------
+# 016 F4 — the horizontal list must not fall back to the vertical option
+# ---------------------------------------------------------------------------
+
+
+async def test_f4_horizontal_list_excludes_vertical_positions(
+    make_connector, monkeypatch
+):
+    """016 F4: the ha_ui_swing fallback in the horizontal-swing derivation
+    leaked vertical positions (AIRFLOW_VERT keys) into
+    _attr_swing_horizontal_modes; async_set_swing_horizontal_mode routes
+    unknown names to setAirflowHoriz, whose AIRFLOW_HORIZ lookup raises
+    KeyError (HomeAirConditioner.py:538) — so the UI list offered a mode
+    that could not be selected. Pre-fix the list below contains
+    'upper'/'central' and selecting one raises KeyError: 'upper' (016
+    §4's red). Post-fix: ha_ui_swing stays vertical-only (the T10 pin),
+    the horizontal list falls through to the 0xA5 defaults, and every
+    advertised horizontal mode routes and sets without raising."""
+    connector, entity = await make_climate(
+        make_connector, options={"ha_ui_swing": ["upper", "central"]}
+    )
+    # The vertical list takes ha_ui_swing (015 T10 pin — unchanged).
+    assert entity._attr_swing_modes == ["upper", "central"]
+    # The horizontal list contains no vertical positions: unset
+    # swing_horiz falls through to the 0xA5 defaults + prepends.
+    assert entity._attr_swing_horizontal_modes == [
+        "vert-horiz",
+        "horiz",
+        "auto-horiz",
+        *DEFAULT_SWING_HORIZ_MODES,
+    ]
+    # The KeyError path: selecting every advertised horizontal mode
+    # (0xA1/0xA3/0xA5 routing) does not raise.
+    tasks = _track_verify_tasks(connector, monkeypatch)
+    for mode in entity._attr_swing_horizontal_modes:
+        await entity.async_set_swing_horizontal_mode(mode)
+    await asyncio.gather(*tasks)
+
+
+# ---------------------------------------------------------------------------
 # T12 — _set_attrs / _last_mode recording
 # ---------------------------------------------------------------------------
 
