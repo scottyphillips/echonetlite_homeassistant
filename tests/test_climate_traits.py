@@ -27,6 +27,7 @@ Baseline: master ``66b4bfe``. Run from the repo root:
 """
 
 import asyncio
+import logging
 
 import pytest
 from homeassistant.components.climate import (
@@ -56,6 +57,10 @@ pytestmark = [
     pytest.mark.asyncio,
     pytest.mark.parametrize("wire", [HOME_AIR_CONDITIONER], indirect=True),
 ]
+
+# Logger name for the 016 F1 caplog pins (warn-once policy), mirroring
+# test_connector_polling.py's module constant.
+LOGGER = "custom_components.echonetlite.climate"
 
 # Full-featured synthetic AC: every EPC the platform gates features on is
 # settable. T1b and the derivation tests override setmap to strip features.
@@ -153,6 +158,16 @@ def _track_verify_tasks(connector, monkeypatch):
 
     monkeypatch.setattr(connector.hass, "async_create_task", _track)
     return tasks
+
+
+def _climate_warnings(caplog):
+    """WARNING-and-above records from the climate logger only (016 F1
+    warn-once pins count these; other loggers' noise must not count)."""
+    return [
+        r
+        for r in caplog.records
+        if r.name == LOGGER and r.levelno >= logging.WARNING
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -286,26 +301,95 @@ async def test_t3_other_as_idle_keeps_last_mode(wire, make_connector):
     assert entity.hvac_action == HVACAction.IDLE
 
 
-async def test_finding_unknown_mode_byte(wire, make_connector):
-    """Finding F1 (report-only, 015 §6): a 0xB0 byte outside
+async def test_finding_unknown_mode_byte(wire, make_connector, caplog):
+    """Finding F1 (015 §6, FIXED by 016): a 0xB0 byte outside
     DICT_41_MODES decodes to pychonet's _int fallback string
-    'Invalid setting' (epc_functions.py:108), so hvac_action takes the
-    unknown-mode branch (warning + IDLE) but hvac_mode returns that raw
-    string — a HVACMode-typed property yielding a non-enum value that
-    HA's UI cannot map. Pinned as current behaviour; the type violation
-    is for a future fix proposal, not this tests-only batch."""
+    'Invalid setting' (epc_functions.py:108). hvac_mode now guards its
+    return against the HVACMode enum values: an unknown value warns
+    once per value and reports OFF (the safe mapping — the user can
+    re-assert a known mode). hvac_action shares the warn-once seen-set,
+    so one unknown value yields at most ONE warning across both
+    properties — a second read of the same value logs at debug.
+    _last_mode keeps the last valid mode: the _set_attrs membership
+    guard skips the raw string."""
     connector, entity = await make_climate(make_connector)
+    wire.mode = 0x43  # heat — the last valid mode before the unknown byte
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
     wire.mode = 0x50  # not in DICT_41_MODES
     await refresh(connector)
     assert connector.data[0xB0] == "Invalid setting"
+    assert entity.hvac_mode == HVACMode.OFF
     assert entity.hvac_action == HVACAction.IDLE
-    assert entity.hvac_mode == "Invalid setting"
-    # F1 extends (review round): _set_attrs excludes only 'auto'/'other'
-    # (climate.py:323), so it would also store the raw string in
-    # _last_mode — which matters once F3 is fixed and as_idle can
-    # return it.
+    # Shared seen-set: ONE warning TOTAL across the two properties, not
+    # one per property (016 §4 review-round requirement).
+    assert len(_climate_warnings(caplog)) == 1
+    # A second read of the same value: debug, never a second warning.
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.hvac_action == HVACAction.IDLE
+    assert len(_climate_warnings(caplog)) == 1
     entity._set_attrs()
-    assert entity._last_mode == "Invalid setting"
+    assert entity._last_mode == HVACMode.HEAT  # guard skipped the raw string
+
+
+# ---------------------------------------------------------------------------
+# 016 F1 — the _set_attrs guard and the 'off' decode
+# ---------------------------------------------------------------------------
+
+
+async def test_f1_invalid_setting_not_recorded_as_idle(wire, make_connector):
+    """016 F1 _set_attrs guard, in three steps (016 §4): an unknown byte
+    alone cannot reach the as_idle path — it takes hvac_mode's else
+    branch — so the guard is exercised through the pinned sequence:
+    heat -> unknown -> 'other'. as_idle is set on _user_options
+    directly: the F1 fix lands before F3 (§6 landing order), so the
+    config-entry path is not live yet. Pre-fix, _set_attrs stored
+    'Invalid setting' in _last_mode and the final as_idle read returned
+    it verbatim."""
+    connector, entity = await make_climate(make_connector)
+    connector._user_options[ENL_HVAC_MODE] = "as_idle"
+    wire.mode = 0x43  # heat
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
+    wire.mode = 0x50  # unknown byte -> 'Invalid setting'
+    await refresh(connector)
+    entity._set_attrs()
+    # The membership guard skips the raw string: _last_mode survives.
+    assert entity._last_mode == HVACMode.HEAT
+    wire.mode = 0x40  # 'other'
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity.hvac_mode == HVACMode.HEAT  # as_idle returns the last valid mode
+    assert entity.hvac_mode != "Invalid setting"
+
+
+async def test_f1_off_decode_is_silent_and_unrecorded(wire, make_connector, caplog):
+    """016 F1 'off' (0xB0 = 0xFF -> pychonet DICT_41_MODES 'off',
+    HomeAirConditioner.py:39-48), status ON: hvac_mode accepts the
+    legitimate decode silently (membership guard), hvac_action maps it
+    to HVACAction.OFF (the new elif branch) — neither warns — and
+    _set_attrs does NOT record 'off' in _last_mode (the exclusion
+    list), so as_idle keeps returning the last running mode. Pre-fix
+    hvac_action took the unknown branch (warning + IDLE) and 'off' was
+    recorded, so both halves are red pre-fix."""
+    connector, entity = await make_climate(make_connector)
+    wire.mode = 0x43  # heat — the running mode 'off' replaces
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    wire.mode = 0xFF  # 'off' in pychonet's DICT_41_MODES
+    await refresh(connector)
+    assert connector.data[0xB0] == "off"
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.hvac_action == HVACAction.OFF
+    assert _climate_warnings(caplog) == []  # silent acceptance
+    entity._set_attrs()
+    # 'off' is not recorded: _last_mode still holds the last running mode.
+    assert entity._last_mode == HVACMode.HEAT
 
 
 # ---------------------------------------------------------------------------
