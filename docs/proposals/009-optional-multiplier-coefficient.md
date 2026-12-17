@@ -7,6 +7,10 @@
 > **Baseline:** master `9375cee` (rebased after PR #294 merged as `778cf38` — see §5)
 > **Related:** [008](archive/008-sensor-value-pipeline-tests.md) — the F1 pin this PR updates;
 > [007](archive/007-connector-polling-findings.md) — the findings→fix precedent.
+> **Rev 2:** PR #295 review round 3 (2026-12-17) — the ×1 fallback narrowed to
+> the *not implemented* case only (§3–4): an optional multiplier the device
+> implements but has not delivered invalidates like a required one. §6's 0xE1
+> concern resolved — pychonet decodes the scale factor, not the raw enum.
 
 ---
 
@@ -66,12 +70,21 @@ Checked against the ECHONET Consortium documents (fetched 2026-12-17):
 
 **Conclusion:** the review's reading is confirmed. Absent 0xD3 ⇒ coefficient 1
 ⇒ E0/E3 report as-is (the required 0xE1 multiplier still applies). The current
-nulling contradicts the spec.
+nulling contradicts the spec. Rev 2 caveat: this covers the property being
+*not implemented* — an implemented-but-missing 0xD3 is a different case, see §3.
 
 ## 3. The fix
 
-`sensor.py` `MultiplierProcessor.process` — split the invalidation path so only
-the required opcode invalidates:
+`sensor.py` `MultiplierProcessor.process` — split the invalidation path so the
+required opcode always invalidates, and an absent *optional* opcode invalidates
+only when the device does not implement it. Rev 2 (review round 3):
+**"not implemented" and "not received" are not the same.** The spec's
+coefficient-1 sentence covers a property the meter does not implement; a meter
+that *does* implement 0xD3 (say, value 10) can also lack it from coordinator
+data when its read failed on the first fetch. Falling back to ×1 there would
+report energy 10× low and jump once 0xD3 arrives — a spike in Home Assistant's
+long-term statistics. The coordinator already knows what the device
+implements: `_getPropertyMap` (`connectors.py:209`, `instance["getmap"]`).
 
 ```python
 for key in [CONF_MULTIPLIER_OPCODE, CONF_MULTIPLIER_OPTIONAL_OPCODE]:
@@ -80,23 +93,29 @@ for key in [CONF_MULTIPLIER_OPCODE, CONF_MULTIPLIER_OPTIONAL_OPCODE]:
         m_val = context.coordinator.data.get(multiplier_opcode)
         if m_val is not None:
             res *= m_val
-        elif key == CONF_MULTIPLIER_OPCODE:
-            # If a required multiplier is missing, we invalidate the value
+        elif key == CONF_MULTIPLIER_OPCODE or (
+            multiplier_opcode in context.coordinator._getPropertyMap
+        ):
+            # Required → always invalidate. Optional but implemented →
+            # the read failed or was incomplete; invalidate rather than
+            # report at the wrong scale (a late arrival would spike
+            # long-term statistics).
             context.current_value = None
             return context
-        # An optional multiplier that is absent is treated as a coefficient
-        # of 1 (APPENDIX Release R rev.4, Coefficient EPC=0xD3: "If this
-        # property is not implemented, the coefficient shall be treated as 1").
+        # Optional and not in the get map → not implemented → coefficient 1
+        # (APPENDIX Release R rev.4, Coefficient EPC=0xD3: "If this property
+        # is not implemented, the coefficient shall be treated as 1").
 ```
 
 Semantics after the fix:
 
-| opcode key | data value | behaviour |
-|---|---|---|
-| required | present, numeric | multiply |
-| required | absent / None | reading → None (unchanged) |
-| optional | present, numeric | multiply |
-| optional | absent / None | **× 1 (pass through)** — was: reading → None |
+| opcode key | data value | opcode in `_getPropertyMap` | behaviour |
+|---|---|---|---|
+| required | present, numeric | — | multiply |
+| required | absent / None | — | reading → None (unchanged) |
+| optional | present, numeric | — | multiply |
+| optional | absent / None | yes | reading → None — implemented but not received (failed/incomplete read) |
+| optional | absent / None | no | **× 1 (pass through)** — was: reading → None |
 
 `CONF_MULTIPLIER_OPTIONAL_OPCODE` appears only here and in the 0x88 table
 entries — no other call sites.
@@ -109,13 +128,22 @@ In `tests/test_sensor_value_pipeline.py` (008's file — the pin lives there):
   `test_multiplier_optional_opcode_missing_is_treated_as_one`, parametrised over
   `data={}` / `{0xD3: None}`: the reading passes through unchanged (5 → 5).
   The docstring cites the spec and notes 008 §5.2 anticipated this pin being
-  consciously updated by a fix.
+  consciously updated by a fix. Rev 2 keeps this case as the *not
+  implemented* one — the stub's default empty get map.
+- Rev 2: the `_context` helper and the S5 `_sensor_stub` give the stub
+  coordinator a `_getPropertyMap` (default `[]`), mirroring the real
+  `ECHONETConnector` shape (`connectors.py:209`).
+- Rev 2 guard (review round 3):
+  `test_multiplier_optional_opcode_in_get_map_missing_invalidates`,
+  parametrised over `{}` / `{0xD3: None}` with `get_map=[0xD3]` — 0xD3 in the
+  get map but absent from data → None. Red against the unpatched
+  `MultiplierProcessor` (`assert 5 is None`, both params) before the fix.
 - `test_multiplier_optional_opcode_present_scales`,
   `test_multiplier_required_opcode_missing_or_none_invalidates`,
   `test_multiplier_direct_and_opcode_compose` and
   `test_multiplier_required_missing_short_circuits_before_optional` are
   unchanged — required-opcode semantics do not move.
-- New guard (PR #295 review ask):
+- New guard (PR #295 review round 2 ask):
   `test_multiplier_shipping_pair_required_missing_stays_none`, parametrised
   over `{}`, `{0xD3: 3}`, `{0xD3: None}`, `{0xE1: None, 0xD3: 3}` — with the
   shipping 0x88 pair (required 0xE1 + optional 0xD3), a missing/None 0xE1
@@ -124,7 +152,9 @@ In `tests/test_sensor_value_pipeline.py` (008's file — the pin lives there):
   post-fix by design: it guards the fix's required-side semantics.
 - Red-before-green: the updated pin was run against the unpatched
   `MultiplierProcessor` and shown failing (`assert None == 5`, both params)
-  before the fix landed, per the standing test-first convention.
+  before the fix landed, per the standing test-first convention; the rev-2
+  guard likewise failed pre-fix (`assert 5 is None`, both params,
+  `sensor.py` verified unpatched via `git diff --quiet`).
 
 ## 5. Stacking and rebase
 
@@ -136,19 +166,24 @@ the rebase (flipped 008 row + 009 row).
 
 ## 6. Out of scope (recorded, not actioned)
 
-- **0xE1 unit-vs-multiplier question (unverified observation):** the E0/E3 pair
-  also uses `CONF_MULTIPLIER_OPCODE: 0xE1`, but per the spec 0xE1 is the *unit*
-  enum (0x02 = 0.01 kWh), and no unit-enum→scale decode was found in the
-  integration. If coordinator data holds the raw enum, E0/E3 readings would be
-  scaled by 2 rather than 0.01. Not investigated here (needs device/Wire
-  evidence); flagged for a future look — possibly its own proposal.
+- **0xE1 unit-vs-multiplier question — RESOLVED (review round 3); no follow-up
+  proposal needed.** The original observation: the E0/E3 pair also uses
+  `CONF_MULTIPLIER_OPCODE: 0xE1`, and per the spec 0xE1 is the *unit* enum
+  (0x02 = 0.01 kWh), raising the worry that coordinator data holds the raw
+  enum and E0/E3 would be scaled by 2. It does not: pychonet decodes 0xE1
+  through the enum table in `LowVoltageSmartElectricEnergyMeter.EPC_FUNCTIONS`,
+  so coordinator data holds the *scale factor*, not the raw code. Reproduce
+  (pychonet 2.8.3):
+  `.venv/bin/python -c "from pychonet.LowVoltageSmartElectricEnergyMeter import LowVoltageSmartElectricEnergyMeter as M; print(M.EPC_FUNCTIONS[0xE1][1][0x02])"` → `0.01`.
+  E0/E3 are multiplied by 0.01, never by 2 — the shipped pair is correct as-is.
 - F2 (icon wiring) and F3 (length-guard scope) from 008: the review deemed F2
   confirmed (separate fix later) and F3 low priority; neither is touched here.
 
 ## 7. Validation checklist
 
 - [ ] Updated pin red against unpatched sensor.py (output in the PR).
+- [ ] Rev-2 guard red pre-fix (`assert 5 is None`, both params), green after.
 - [ ] Guard test green (passes pre- and post-fix by design).
-- [ ] Green after the fix; full suite green.
+- [ ] Green after the fix; full suite green (365 passed / 1 skipped at rev 2).
 - [ ] black / flake8 hard gate / compileall clean.
 - [ ] Production diff limited to the MultiplierProcessor loop + comment.
