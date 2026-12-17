@@ -29,7 +29,7 @@ HOST = "10.99.0.77"
 class MapProfile(DeviceProfile):
     """Answers the property-map GETs enumerate_instances sends (0x9D/0x9E/0x9F).
 
-    _009X (pychonet/lib/epc_functions.py:177-183) skips the EDT's leading
+    _009X (pychonet/lib/epc_functions.py:210-216) skips the EDT's leading
     byte, so map payloads are bytes([count, *epc_codes]). Map EPCs per
     pychonet/lib/const.py:348-350 — STATMAP 0x9D, SETMAP 0x9E, GETMAP 0x9F.
     """

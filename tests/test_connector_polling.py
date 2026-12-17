@@ -9,22 +9,23 @@ T5 (truncation), T6 (activity), T8 (merge).
 
 Baseline: master ``1a49a3a`` (post-004). The proposal's line references
 drifted with that merge; docstrings cite the actual lines at this
-baseline. pychonet 2.8.2 semantics verified while writing these tests:
+baseline. pychonet semantics verified while writing these tests (2.8.2;
+pychonet line refs refreshed for 2.8.3 at the uplift, proposal 012):
 
 * ``EchonetInstance.update()`` RAISES ``TimeoutError`` when
-  ``echonetMessage`` returns False (EchonetInstance.py:282-284), so NAKed
+  ``echonetMessage`` returns False (EchonetInstance.py:291-293), so NAKed
   or dropped batches reach ``poll_pychonet`` through its TimeoutError
   catch (connectors.py:805-817), not the ``is False`` branch — both log
   the same "skipping batch" warning.
 * ``update()`` returns a cached-state dict for multi-EPC batches and the
-  bare decoded value for single-EPC batches (EchonetInstance.py:289-290);
+  bare decoded value for single-EPC batches (EchonetInstance.py:298-299);
   a bare ``None`` only comes from a single EPC that yielded no value, so
   the batch loop's ``is None``/``is False`` branches are defensive at
   unit level. T3/T4 pin the connector-side contract per proposal 003
   decision 3; proposal 007 F2 corrected the cause attribution the
   original "queue busy" wording got wrong.
 * pychonet's reply-wait loop is tick-based (``range(message_timeout)`` x
-  ``asyncio.sleep(0.1)``, echonetapiclient.py:379-404) — no
+  ``asyncio.sleep(0.1)``, echonetapiclient.py:422-441) — no
   ``time.monotonic`` deadlines — so tests control elapsed time through
   connector state (``_last_statmap_reconcile``) and a patched
   ``api.last_activity`` rather than monkeypatching the clock. The
@@ -143,7 +144,7 @@ async def activity_connector(wire, make_connector):
     DeviceTimeoutError activity gate (connectors.py:546-576).
     ``last_activity`` is patched per test — the Wire cannot produce
     "never" because any received packet (a NAK included) sets pychonet's
-    ``_last_activity`` (echonetapiclient.py:70)."""
+    ``_last_activity`` (echonetapiclient.py:83)."""
     connector = make_connector()
     await connector.startup()
     connector.data = {0x80: b"\x30", 0xA0: b"\x41"}
@@ -252,7 +253,7 @@ async def test_t3_queue_busy_none_is_cache_serve(make_connector, caplog):
 
     Unit-level stub per proposal 003 decision 3: it pins the
     connector-side contract (poll_pychonet's return-values note) rather
-    than a shape pychonet 2.8.2 can emit. PR finding F2.
+    than a shape pychonet can emit (verified at 2.8.2 and 2.8.3). PR finding F2.
     """
     connector = make_connector()
     calls = []

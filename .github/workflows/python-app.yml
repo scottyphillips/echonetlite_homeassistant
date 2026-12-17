@@ -7,7 +7,7 @@
 # (tests/test_sharp_fps42y.py) need the real `homeassistant` package and are
 # run locally before pushing:
 #   python -m venv .venv && .venv/bin/pip install homeassistant pytest \
-#       pytest-asyncio pychonet==2.8.2
+#       pytest-asyncio pychonet==2.8.3
 #   .venv/bin/python -m pytest tests -v
 #
 # For more information see: https://docs.github.com/en/actions/using-workflows

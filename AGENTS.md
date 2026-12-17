@@ -1,7 +1,7 @@
 # AGENTS.md — orientation for AI coding agents
 
 ECHONET Lite integration for Home Assistant (`custom_components/echonetlite/`),
-built on `pychonet` (pinned 2.8.2 in `manifest.json`). All testing is offline:
+built on `pychonet` (pinned 2.8.3 in `manifest.json`). All testing is offline:
 a fake Wire UDP server in `tests/helpers.py` speaks real ECHONET Lite frames,
 so tests exercise the real pychonet stack — no HA instance, no devices.
 
@@ -52,14 +52,17 @@ claim a gate is green without pasting its real output.
 - Every claim in a proposal/PR/test-docstring must be reproducible by the
   command shown; counts drift, so state the baseline commit.
 
-## Known traps (verified against pychonet 2.8.2 — re-verify after version bumps)
+## Known traps (verified against pychonet 2.8.3 — re-verify after version bumps)
 
 1. **pychonet never counts failures for map EPCs (0x9D/0x9E/0x9F) or identity
    EPCs (0x83/0x8A/0x8C)** — a NAK on a batch containing one is treated as
    *success*, served from cache (`echonetapiclient.py` receiver). A Wire
    `nak_batches` entry only truly fails a batch when **every EPC in it is a
    data EPC** (Sharp: `[0xF2, 0xF3]`). Don't "fix" this in Wire — it mirrors
-   real device behaviour; select batches accordingly.
+   real device behaviour; select batches accordingly. Since 2.8.3 a reply is
+   only credited to a pending request when its host/EOJ/ESV match
+   (`response_esvs`); Wire echoes TID/SEOJ/ESV, so loopback correlation
+   holds (proposal 012).
 2. **pychonet's encoder rejects an unknown EOC before any frame is sent**
    (`buildEchonetMsg`, `pychonet/lib/functions.py`): unknown group or class
    raises `ValueError` from `getAllPropertyMaps`. Guard with

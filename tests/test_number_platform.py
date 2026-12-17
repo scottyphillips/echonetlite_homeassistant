@@ -4,9 +4,10 @@ Three groups, all offline (no device, no network — only the conftest frame
 bootstrap and stub connectors):
 
 - F1 (defect): ``is_label_decoded_epc`` must tolerate the single-element
-  ``EPC_FUNCTIONS`` lists that some pychonet 2.8.2 device classes define
-  (``ElectricVehicleCharger`` 0xC5 ``[_unsigned_long]``,
-  ``MicromotionSensor`` 0xB2 ``[_int]``). The pre-006 inline guard in
+  ``EPC_FUNCTIONS`` lists that some pychonet device classes define
+  (``ElectricVehicleCharger`` 0xC5 ``[_unsigned_long]`` at 2.8.2 and
+  2.8.3; ``MicromotionSensor`` 0xB2 ``[_int]`` at 2.8.2, a bare ``_int``
+  at 2.8.3 — proposal 012). The pre-006 inline guard in
   number.py/select.py indexed ``[1]`` after only a ``type(...) == list``
   check, so such an EPC in a device's runtime setmap raised ``IndexError``
   and took down the whole platform setup.

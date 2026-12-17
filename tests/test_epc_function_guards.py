@@ -4,10 +4,15 @@
 The sensor and binary_sensor platforms run regist_as_inputs() /
 regist_as_binary_sensor() (connectors.py) over every readable EPC in
 _update_flags_full_list, and switch.py indexes [1] in its setup loop and in
-EchonetSwitch.__init__. pychonet 2.8.2 defines single-element lists on
+EchonetSwitch.__init__. pychonet 2.8.2 defined single-element lists on
 ElectricVehicleCharger (0xC5 [_unsigned_long], ...) and MicromotionSensor
 (0xB2 [_int], ...), so a device merely *reporting* one of these EPCs used to
 raise IndexError and take down platform setup — not merely an odd setmap.
+At the 2.8.3 uplift (proposal 012) pychonet fixed its own call_epc_function
+dispatch for one-element lists, and MicromotionSensor 0xB2 became a bare
+_int; ElectricVehicleCharger 0xC5 [_unsigned_long] remains, and these
+integration-side guards stay necessary because connectors.py/switch.py
+index [1] themselves.
 
 Pre-fix these tests fail with IndexError (verified by stashing the
 connectors.py/switch.py guards); post-fix they pass.
