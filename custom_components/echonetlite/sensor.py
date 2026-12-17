@@ -618,10 +618,18 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
 
     _reading: Optional[RinnaiGasReading] = None
 
+    def __init__(self, coordinator, config, epc_code, attributes) -> None:
+        super().__init__(coordinator, config, epc_code, attributes)
+        # MultiplierProcessor is bypassed for this sensor; derive the
+        # liters-per-unit divisor from the same CONF_MULTIPLIER the
+        # attributes carry so the two cannot diverge. 1/0.001 == 1000.0
+        # exactly, so this is behaviour-neutral.
+        self._liters_per_unit = 1 / attributes[CONF_MULTIPLIER]
+
     @property
     def native_value(self):
         if self._reading is not None:
-            return self._reading.total / 1_000
+            return self._reading.total / self._liters_per_unit
         return None
 
     @property
