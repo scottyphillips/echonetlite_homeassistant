@@ -1,0 +1,411 @@
+"""Proposal 013 (005 D3): OptionsFlowHandler schema-construction pins.
+
+Harness notes (honest seams, per the 004/008 precedent):
+
+- A real ``ConfigEntry`` is used (the ``test_unload_closure.py`` pattern);
+  ``OptionsFlowHandler`` only reads ``.data`` and ``.options``.
+- ``async_show_form`` / ``async_create_entry`` are captured with
+  instance-level stubs: HA's form plumbing (``flow_id``, manager
+  initialisation) is not under test, and bypassing it keeps the suite
+  independent of ``FlowHandler`` internals.
+- **Import order matters:** HA 2026.12 shadows ``voluptuous`` with
+  probatio (``install_as_voluptuous()`` in ``homeassistant/__init__.py``).
+  ``voluptuous`` must be imported *after* the homeassistant/integration
+  imports so ``vol.Invalid`` resolves to the patched class — a stale
+  binding will not catch the raised ``probatio.error.MultipleInvalid``
+  (verified while drafting 013 rev 2).
+- F6 (multi-instance ``ha_ui_swing`` default/options mix, 013 §4) is
+  deliberately NOT pinned: it blocks the options UI, it is a defect to
+  fix in a later proposal, and pinning it would enshrine the dead-end.
+"""
+
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.helpers.selector import SelectSelector
+from pychonet.HomeAirConditioner import (
+    ENL_AIR_HORZ,
+    ENL_AIR_VERT,
+    ENL_AUTO_DIRECTION,
+    ENL_FANSPEED,
+    ENL_HVAC_MODE,
+    ENL_SWING_MODE,
+)
+
+from custom_components.echonetlite.config_flow import OptionsFlowHandler
+from custom_components.echonetlite.const import (
+    DOMAIN,
+    FAN_SPEED_OPTIONS,
+    TEMP_OPTIONS,
+    USER_OPTIONS,
+)
+
+# Imported last on purpose — see the module docstring (probatio shadowing).
+import voluptuous as vol
+
+HVAC = 0x30
+AIR_CLEANER = 0x35
+
+# The setmap a real HVAC carries when the operation mode is settable:
+# 0xB0 (ENL_HVAC_MODE) is the normal path, not an edge case (013 F4).
+HVAC_SETMAP_FULL = [
+    ENL_FANSPEED,
+    ENL_AUTO_DIRECTION,
+    ENL_SWING_MODE,
+    ENL_AIR_VERT,
+    ENL_AIR_HORZ,
+    ENL_HVAC_MODE,
+]
+
+TEMP_FIELD_NAMES = [
+    "min_temp_heat",
+    "max_temp_heat",
+    "min_temp_cool",
+    "max_temp_cool",
+    "min_temp_auto",
+    "max_temp_auto",
+]
+
+MISC_FIELD_NAMES = {"force_polling", "super_energy", "batch_size_max"}
+
+
+def _instance(eojcc, setmap, number=1):
+    """A minimal discovered-instance dict — the handler reads only
+    ``eojgc``/``eojcc``/``setmap`` (plus ``eojgc``/``eojcc`` for the
+    MISC_OPTIONS list-default lookup)."""
+    return {
+        "host": "test-device.invalid",
+        "eojgc": 1,
+        "eojcc": eojcc,
+        "eojci": number,
+        "setmap": list(setmap),
+    }
+
+
+def _make_entry(instances, options=None):
+    return ConfigEntry(
+        data={"host": "test-device.invalid", "instances": instances},
+        discovery_keys={},
+        domain=DOMAIN,
+        entry_id="d3-test",
+        minor_version=1,
+        options=options if options is not None else {},
+        pref_disable_new_entities=False,
+        source="user",
+        subentries_data=(),
+        title="D3 probe",
+        unique_id=None,
+        version=1,
+    )
+
+
+async def _run_step(handler, user_input=None):
+    """Drive ``async_step_init``, capturing the HA-boundary calls."""
+    captured = {}
+
+    def _show_form(**kwargs):
+        captured.update(kind="form", **kwargs)
+        return {"type": "form"}
+
+    def _create_entry(**kwargs):
+        captured.update(kind="create", **kwargs)
+        return {"type": "create-entry"}
+
+    handler.async_show_form = _show_form
+    handler.async_create_entry = _create_entry
+    result = await handler.async_step_init(user_input)
+    return captured, result
+
+
+def _fields(schema):
+    """``{name: SimpleNamespace(default, validator, required)}`` from the
+    schema the flow built.
+
+    voluptuous markers are not stable dict keys, so ``schema.schema`` is
+    walked directly: the marker's ``.schema`` is the field name, the dict
+    value is the field validator, and ``marker.default`` may be a factory
+    lambda (voluptuous wraps plain defaults), hence the callable check.
+    """
+    out = {}
+    for marker, validator in schema.schema.items():
+        default = marker.default
+        if callable(default):
+            default = default()
+        out[str(marker.schema)] = SimpleNamespace(
+            default=default,
+            validator=validator,
+            required=isinstance(marker, vol.Required),
+        )
+    return out
+
+
+def _selector_options(validator):
+    """Option values of a select/multi-select selector, dicts unwrapped."""
+    options = validator.config.get("options", [])
+    return [o["value"] if isinstance(o, dict) else o for o in options]
+
+
+@pytest.mark.asyncio
+async def test_t1_hvac_full_setmap_fields_and_defaults():
+    """013 T1: HVAC (0x01/0x30) with the full swing setmap incl. 0xB0.
+
+    Pins: the 16-field set; the all-keys ``fan_settings`` default (dict
+    branch, ``config_flow.py:480-484`` — surprising, 013 F5 side); the
+    ``ha_ui_swing`` aggregation after the pop-list; the six Required temp
+    fields with ``DEFAULT_CLIMATE_TEMPERATURES`` defaults; and the single
+    ``other_mode`` dropdown (0xB0-in-setmap is the normal HVAC path, F4:
+    the loop inserts the key, the dropdown block replaces only the
+    validator). F6 (multi-instance mix) is deliberately not exercised.
+    """
+    entry = _make_entry([_instance(HVAC, HVAC_SETMAP_FULL)])
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    assert captured["kind"] == "form"
+    schema = captured["data_schema"]
+    fields = _fields(schema)
+
+    assert set(fields) == {
+        "fan_settings",
+        "swing_mode",
+        "auto_direction",
+        "swing_vert",
+        "swing_horiz",
+        "ha_ui_swing",
+        *TEMP_FIELD_NAMES,
+        "other_mode",
+        *MISC_FIELD_NAMES,
+    }
+
+    # fan_settings defaults to ALL option keys (dict branch), not [].
+    assert fields["fan_settings"].default == list(FAN_SPEED_OPTIONS)
+
+    # ha_ui_swing: merged swing keys minus the pop-list (ENL_AIR_VERT is
+    # in the setmap, so :501-510 pops).
+    popped = {
+        "auto",
+        "non-auto",
+        "auto-horiz",
+        "not-used",
+        "horiz",
+        "vert-horiz",
+    }
+    expected = {
+        "vert",
+        "auto-vert",
+        "upper",
+        "upper-central",
+        "central",
+        "lower-central",
+        "lower",
+    }
+    assert set(fields["ha_ui_swing"].default) == expected
+    # Selector behaviour (cv.multi_select returns the validator callable,
+    # not a selector instance — probe membership behaviourally): expected
+    # keys validate, popped keys are rejected.
+    swing_validator = fields["ha_ui_swing"].validator
+    for value in expected:
+        swing_validator([value])
+    for value in popped:
+        with pytest.raises(vol.Invalid):
+            swing_validator([value])
+
+    # Temperature fields: vol.Required with DEFAULT_CLIMATE_TEMPERATURES
+    # defaults; the table itself must agree (drift guard).
+    temp_defaults = {
+        "min_temp_heat": 16,
+        "max_temp_heat": 30,
+        "min_temp_cool": 18,
+        "max_temp_cool": 27,
+        "min_temp_auto": 16,
+        "max_temp_auto": 30,
+    }
+    for name, default in temp_defaults.items():
+        assert fields[name].required, f"{name} should be vol.Required"
+        assert fields[name].default == default
+        assert TEMP_OPTIONS[name]["default"] == default
+
+    # other_mode: exactly ONE field (the dict.update keeps the original
+    # key — F4), a dropdown, default "as_off".
+    other_mode_markers = [
+        marker
+        for marker, _ in schema.schema.items()
+        if str(marker.schema) == "other_mode"
+    ]
+    assert len(other_mode_markers) == 1
+    assert isinstance(fields["other_mode"].validator, SelectSelector)
+    assert fields["other_mode"].default == "as_off"
+    assert _selector_options(fields["other_mode"].validator) == [
+        o["value"] for o in USER_OPTIONS[ENL_HVAC_MODE]["option_list"]
+    ]
+
+    # Behavioural defaults: the schema validates its own defaults.
+    defaults = schema({})
+    assert defaults["other_mode"] == "as_off"
+    assert defaults["force_polling"] is False
+    assert defaults["super_energy"] is True
+    assert defaults["batch_size_max"] == 10
+
+
+@pytest.mark.asyncio
+async def test_t2_hvac_minimal_setmap_has_no_swing_fields():
+    """013 T2: only ENL_FANSPEED in the setmap — ha_swing_list stays
+    empty (:497), so no swing fields and no ha_ui_swing; the rest of the
+    HVAC branch (temps, other_mode, misc) is unconditional."""
+    entry = _make_entry([_instance(HVAC, [ENL_FANSPEED])])
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    fields = _fields(captured["data_schema"])
+
+    for absent in (
+        "swing_mode",
+        "auto_direction",
+        "swing_vert",
+        "swing_horiz",
+        "ha_ui_swing",
+    ):
+        assert absent not in fields, f"{absent} should not be built"
+
+    assert "fan_settings" in fields
+    for name in TEMP_FIELD_NAMES:
+        assert name in fields
+    assert "other_mode" in fields
+    assert MISC_FIELD_NAMES <= set(fields)
+
+
+@pytest.mark.asyncio
+async def test_t2b_swing_without_air_vert_keeps_every_key():
+    """013 T2b (rev 2): swing opcodes present but ENL_AIR_VERT absent —
+    the pop-list block (:501-510) is skipped, so ALL 8 merged keys
+    survive, including the ones T1's pop removes."""
+    entry = _make_entry([_instance(HVAC, [ENL_SWING_MODE, ENL_AUTO_DIRECTION])])
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    fields = _fields(captured["data_schema"])
+
+    expected = {
+        "vert",
+        "horiz",
+        "vert-horiz",
+        "not-used",
+        "auto",
+        "non-auto",
+        "auto-vert",
+        "auto-horiz",
+    }
+    assert set(fields["ha_ui_swing"].default) == expected
+    # Behavioural: all 8 keys validate; a key outside the merged set (the
+    # vertical-airflow "upper") is rejected.
+    swing_validator = fields["ha_ui_swing"].validator
+    for value in expected:
+        swing_validator([value])
+    with pytest.raises(vol.Invalid):
+        swing_validator(["upper"])
+
+
+@pytest.mark.asyncio
+async def test_t3_air_cleaner_minimal_fields_and_empty_default():
+    """013 T3: AirCleaner (0x01/0x35) — only the setmap-hit USER_OPTIONS
+    fields plus misc; fan_settings defaults to [] (:570), the asymmetry
+    against T1's all-keys default is pinned as current behaviour (F5)."""
+    entry = _make_entry([_instance(AIR_CLEANER, [ENL_FANSPEED])])
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    schema = captured["data_schema"]
+    fields = _fields(schema)
+
+    assert set(fields) == {"fan_settings", *MISC_FIELD_NAMES}
+    assert fields["fan_settings"].default == []
+    assert schema({})["fan_settings"] == []
+
+
+@pytest.mark.asyncio
+async def test_t4_stored_options_override_table_defaults():
+    """013 T4: every default reads the entry's stored options first
+    (:466-473, :511-514, :529-530, :547-548, :615)."""
+    options = {
+        "fan_settings": ["high"],
+        "min_temp_heat": 20,
+        "other_mode": "as_idle",
+        "ha_ui_swing": ["vert"],
+        "force_polling": True,
+    }
+    entry = _make_entry([_instance(HVAC, HVAC_SETMAP_FULL)], options=options)
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    schema = captured["data_schema"]
+    fields = _fields(schema)
+
+    assert fields["fan_settings"].default == ["high"]
+    assert fields["min_temp_heat"].default == 20
+    assert fields["other_mode"].default == "as_idle"
+    assert fields["ha_ui_swing"].default == ["vert"]
+    assert fields["force_polling"].default is True
+
+    # Behavioural: the overrides validate against the same schema.
+    defaults = schema({})
+    assert defaults["min_temp_heat"] == 20
+    assert defaults["other_mode"] == "as_idle"
+
+
+@pytest.mark.asyncio
+async def test_t5_misc_option_resolution():
+    """013 T5: MISC_OPTIONS (:589-618). super_energy's list default goes
+    through the per-instance ENABLE_SUPER_ENERGY_DEFAULT lookup — the
+    table is currently empty (const.py:1339-1344), so the fallback True
+    (:608) is the shipped outcome. batch_size_max coerces and range-checks;
+    force_polling is a plain bool."""
+    entry = _make_entry([_instance(HVAC, HVAC_SETMAP_FULL)])
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    fields = _fields(captured["data_schema"])
+
+    assert fields["super_energy"].default is True
+    assert fields["force_polling"].default is False
+    assert fields["batch_size_max"].default == 10
+
+    bsm = fields["batch_size_max"].validator
+    assert bsm("12") == 12
+    for bad in (0, 31):
+        with pytest.raises(vol.Invalid):
+            bsm(bad)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", TEMP_FIELD_NAMES)
+async def test_t5b_temperature_fields_enforce_ranges(name):
+    """013 T5 (rev 2): one value below min and one above max per
+    TEMP_OPTIONS bound raises Invalid; the bounds themselves validate."""
+    entry = _make_entry([_instance(HVAC, HVAC_SETMAP_FULL)])
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    validator = _fields(captured["data_schema"])[name].validator
+    lo, hi = TEMP_OPTIONS[name]["min"], TEMP_OPTIONS[name]["max"]
+
+    assert validator(lo) == lo
+    assert validator(hi) == hi
+    for bad in (lo - 1, hi + 1):
+        with pytest.raises(vol.Invalid):
+            validator(bad)
+
+
+@pytest.mark.asyncio
+async def test_t6_submit_path_creates_entry():
+    """013 T6: user_input present → async_create_entry with title="" and
+    the submitted data (:620-623); no form is shown."""
+    entry = _make_entry([_instance(HVAC, HVAC_SETMAP_FULL)])
+    handler = OptionsFlowHandler(entry)
+    user_input = {"force_polling": True, "batch_size_max": 5}
+
+    captured, _ = await _run_step(handler, user_input)
+
+    assert captured["kind"] == "create"
+    assert captured["title"] == ""
+    assert captured["data"] == user_input
+    assert handler._data == user_input
+
+
+@pytest.mark.asyncio
+async def test_t6_no_instances_still_shows_misc_form():
+    """013 T6 (rev 2 / F3): instances=[] — no device branch runs, but the
+    not-any(data_schema_structure) short-circuit (:620) never fires
+    because MISC_OPTIONS always contributes three fields."""
+    entry = _make_entry([])
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+
+    assert captured["kind"] == "form"
+    fields = _fields(captured["data_schema"])
+    assert set(fields) == MISC_FIELD_NAMES
