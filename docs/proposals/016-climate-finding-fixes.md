@@ -279,15 +279,28 @@ per AGENTS.md.
   exclusion or remove `hvac_action`'s `elif mode == "off"` branch →
   the new `'off'` test red (backs the recording decision and the
   silent-OFF mapping with a real guard).
+  Results (implementation branch, executed 2026-12-18, all reverted,
+  tree clean afterwards): (a) scalar branch storing raw →
+  `test_f3_startup_unknown_scalar_coerces_to_false` and
+  `test_f3_update_listener_other_mode` red — the valid-scalar pins
+  unaffected, as expected; (b) `hvac_mode` guard dropped →
+  `test_finding_unknown_mode_byte` red, `_set_attrs` guard dropped →
+  `test_f1_invalid_setting_not_recorded_as_idle` red; (c) fallback
+  `elif` restored →
+  `test_f4_horizontal_list_excludes_vertical_positions` red; (d)
+  `"off"` exclusion dropped → and the action `elif` removed →
+  `test_f1_off_decode_is_silent_and_unrecorded` red both times.
 
 ## 5. Validation checklist (implementation PR)
 
-- [ ] Full suite green: `.venv/bin/python -m pytest tests -q`.
-- [ ] `.venv/bin/black --check tests/ custom_components/` — clean.
-- [ ] `flake8 custom_components tests --count --select=E9,F63,F7,F82` — 0.
-- [ ] `python -m compileall -q custom_components tests` — clean.
-- [ ] Four mutation demos run and reverted; results recorded in §4.
-- [ ] 015's flipped pins/T3 case updated in place (the archived 015
+- [x] Full suite green: `.venv/bin/python -m pytest tests -q` — 447
+      passed / 1 skipped (440 baseline + 7 new; the flipped pin and the
+      T3 flip are modifications, not additions).
+- [x] `.venv/bin/black --check tests/ custom_components/` — clean.
+- [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82` — 0.
+- [x] `python -m compileall -q custom_components tests` — clean.
+- [x] Four mutation demos run and reverted; results recorded in §4.
+- [x] 015's flipped pins/T3 case updated in place (the archived 015
       doc stays as the historical record; its §6 findings now point
       here via the README row).
 

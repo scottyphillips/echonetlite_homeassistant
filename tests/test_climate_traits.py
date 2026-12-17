@@ -167,9 +167,7 @@ def _climate_warnings(caplog):
     """WARNING-and-above records from the climate logger only (016 F1
     warn-once pins count these; other loggers' noise must not count)."""
     return [
-        r
-        for r in caplog.records
-        if r.name == LOGGER and r.levelno >= logging.WARNING
+        r for r in caplog.records if r.name == LOGGER and r.levelno >= logging.WARNING
     ]
 
 
