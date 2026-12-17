@@ -86,3 +86,46 @@ def test_build_final_unique_id_no_extra_suffixes():
 def test_build_final_unique_id_joins_and_stringifies():
     stub = _uid_stub()
     assert EchonetEntity._build_final_unique_id(stub, "base", ["a", 2]) == "base-a-2"
+
+
+# ---------------------------------------------------------------------------
+# P3 — ECHONETConnector._chunk_batches (connectors.py:1062-1080, staticmethod)
+# ---------------------------------------------------------------------------
+
+
+def test_chunk_batches_empty_list_yields_no_batches():
+    """The docstring invariant (connectors.py:1066-1069): [] must yield [],
+    never [[]] — a zero-EPC batch is a request the device can never answer,
+    producing a permanent, pointless timeout loop."""
+    assert ECHONETConnector._chunk_batches([], 3) == []
+    assert ECHONETConnector._chunk_batches([], 1) == []
+
+
+def test_chunk_batches_exact_multiple_has_no_empty_trailing_batch():
+    assert ECHONETConnector._chunk_batches([1, 2, 3, 4, 5, 6], 3) == [
+        [1, 2, 3],
+        [4, 5, 6],
+    ]
+    assert ECHONETConnector._chunk_batches([1, 2, 3], 3) == [[1, 2, 3]]
+
+
+def test_chunk_batches_trailing_remainder():
+    assert ECHONETConnector._chunk_batches([1, 2, 3, 4, 5, 6, 7], 3) == [
+        [1, 2, 3],
+        [4, 5, 6],
+        [7],
+    ]
+    assert ECHONETConnector._chunk_batches([1, 2, 3, 4, 5], 2) == [
+        [1, 2],
+        [3, 4],
+        [5],
+    ]
+
+
+def test_chunk_batches_size_one_is_one_batch_per_element():
+    assert ECHONETConnector._chunk_batches([1, 2, 3], 1) == [[1], [2], [3]]
+
+
+def test_chunk_batches_size_larger_than_list_is_single_batch():
+    assert ECHONETConnector._chunk_batches([1, 2], 10) == [[1, 2]]
+    assert ECHONETConnector._chunk_batches([1], 3) == [[1]]
