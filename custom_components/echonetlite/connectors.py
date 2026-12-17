@@ -756,15 +756,19 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         Returns:
             A dictionary of EPC codes and their current values.
 
-        Note on pychonet return values:
-            False  — request was sent but device did not respond (genuine timeout)
-            None   — pychonet _waiting queue was busy, request was not sent
-            dict   — success with EPC data
-            other  — success with single EPC value
+        Note on pychonet 2.8.2 return values (proposal 007 F2):
+            dict   — multi-EPC request: one entry per requested EPC, decoded
+                     or hex from pychonet's state cache; None where the EPC
+                     yielded no value
+            other  — single-EPC request: the bare value, or None when the
+                     EPC yielded no value (missing state entry, no
+                     lookup-table entry, or a None decoder result)
+            (a genuine device timeout RAISES TimeoutError instead of
+             returning False — caught per batch below)
 
-        None (queue busy) is treated as a cache-serve rather than an error,
-        matching the silent-skip behaviour of 3.9.0's @Throttle which also
-        silently returned stale data when the device was busy.
+        A bare None is treated as a cache-serve rather than an error: the
+        batch/EPC is skipped and the merged data keeps its previous
+        values, matching the silent-skip behaviour of 3.9.0's @Throttle.
         """
         update_data = {}
         timed_out_batches = []
@@ -819,10 +823,13 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                 continue
 
             if batch_data is None:
-                # pychonet _waiting queue was busy — another request in flight.
-                # Serve cached data silently, matching 3.9.0 @Throttle behaviour.
+                # A bare None can only come from a single-EPC request whose
+                # EPC yielded no value (missing state entry, no lookup-table
+                # entry, or a None decoder result) — a multi-EPC batch always
+                # returns a dict (proposal 007 F2). Serve cached data
+                # silently, matching 3.9.0 @Throttle behaviour.
                 _LOGGER.debug(
-                    "Device at %s queue busy for EPCs %s — serving cached data",
+                    "Device at %s got no value for EPCs %s — serving cached data",
                     self._host,
                     flags,
                 )
@@ -831,6 +838,10 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             if batch_data is False:
                 if no_request:
                     continue
+                # Defensive: unreachable via pychonet 2.8.2 — update() raises
+                # TimeoutError on a genuine timeout instead of returning
+                # False (see the catch above). Kept in case the library
+                # contract changes (proposal 007 F2).
                 # Track timed out batches.
                 # If we got some data from other batches we return what we
                 # have rather than raising — partial data is better than
@@ -878,6 +889,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                 await asyncio.sleep(0.1)
 
             singleton_data = None
+            retry_exhausted = False
             for attempt in range(2):  # initial attempt + one retry
                 try:
                     singleton_data = await self._instance.update([epc], no_request)
@@ -892,6 +904,7 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                         )
                         await asyncio.sleep(0.2)
                     else:
+                        retry_exhausted = True
                         _LOGGER.warning(
                             "Device at %s did not respond to singleton EPC %s "
                             "after retry — serving cached data",
@@ -899,13 +912,26 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                             hex(epc),
                         )
 
+            if retry_exhausted:
+                # Both attempts timed out — the warning above already logged
+                # it and there is nothing to store. (Previously this fell
+                # through to the None branch below and double-logged as
+                # "queue busy", proposal 007 F2.)
+                continue
             if singleton_data is None:
+                # update() returned the bare None of a single-EPC request
+                # whose EPC yielded no value (missing state entry, no
+                # lookup-table entry, or a None decoder result —
+                # proposal 007 F2).
                 _LOGGER.debug(
-                    "Device at %s queue busy for singleton EPC %s — serving cached data",
+                    "Device at %s got no value for singleton EPC %s "
+                    "— serving cached data",
                     self._host,
                     hex(epc),
                 )
             elif singleton_data is False:
+                # Defensive: unreachable via pychonet 2.8.2 — update() raises
+                # TimeoutError instead of returning False.
                 _LOGGER.warning(
                     "Device at %s did not respond to singleton EPC %s",
                     self._host,

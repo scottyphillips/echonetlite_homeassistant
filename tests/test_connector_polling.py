@@ -16,12 +16,13 @@ baseline. pychonet 2.8.2 semantics verified while writing these tests:
   or dropped batches reach ``poll_pychonet`` through its TimeoutError
   catch (connectors.py:805-817), not the ``is False`` branch — both log
   the same "skipping batch" warning.
-* ``update()`` converts pychonet's queue-busy ``None`` into a cached-state
-  dict before the connector sees it, and a single-EPC update returns the
-  bare decoded value (EchonetInstance.py:289-290). The batch loop's
-  ``is None``/``is False`` branches are therefore defensive; T3/T4 pin
-  the documented contract at unit level per proposal decision 3 (PR
-  finding F2).
+* ``update()`` returns a cached-state dict for multi-EPC batches and the
+  bare decoded value for single-EPC batches (EchonetInstance.py:289-290);
+  a bare ``None`` only comes from a single EPC that yielded no value, so
+  the batch loop's ``is None``/``is False`` branches are defensive at
+  unit level. T3/T4 pin the connector-side contract per proposal 003
+  decision 3; proposal 007 F2 corrected the cause attribution the
+  original "queue busy" wording got wrong.
 * pychonet's reply-wait loop is tick-based (``range(message_timeout)`` x
   ``asyncio.sleep(0.1)``, echonetapiclient.py:379-404) — no
   ``time.monotonic`` deadlines — so tests control elapsed time through
@@ -240,17 +241,18 @@ async def test_t2_all_batches_nakd_raises_device_timeout(wire, make_connector, p
 
 @pytest.mark.asyncio
 async def test_t3_queue_busy_none_is_cache_serve(make_connector, caplog):
-    """A polled ``update()`` returning None — pychonet's client-side
-    ``_waiting`` busy gate (echonetapiclient.py:336-348), which Wire
-    cannot produce because nothing is sent — is a silent cache-serve:
-    the batch is skipped, other data is returned, no raise, debug logged
-    (connectors.py:819-827).
+    """A polled ``update()`` returning None is a silent cache-serve: the
+    batch is skipped, other data is returned, no raise, debug logged
+    (connectors.py:819-827 at baseline). Production reachability
+    (proposal 007 F2): a bare None only comes from a single-EPC request
+    whose EPC yielded no value (missing state entry, no lookup-table
+    entry, or a None decoder result) — a multi-EPC batch always returns
+    a dict, so this stub's 2-EPC None is a shape neither Wire nor
+    production can produce.
 
-    Unit-level stub per proposal decision 3: pychonet 2.8.2's update()
-    converts a busy None into a cached-state dict before the connector
-    sees it (EchonetInstance.py:215), so this pins the connector's
-    documented contract (poll_pychonet docstring :757-765). PR finding
-    F2.
+    Unit-level stub per proposal 003 decision 3: it pins the
+    connector-side contract (poll_pychonet's return-values note) rather
+    than a shape pychonet 2.8.2 can emit. PR finding F2.
     """
     connector = make_connector()
     calls = []
@@ -264,7 +266,7 @@ async def test_t3_queue_busy_none_is_cache_serve(make_connector, caplog):
     data = await connector.poll_pychonet(batches_override=[[0x80, 0xA0], [0xF2, 0xF3]])
     assert data == {0x80: b"\x30", 0xA0: b"\x41"}
     assert calls == [[0x80, 0xA0], [0xF2, 0xF3]]
-    assert "queue busy for EPCs [242, 243]" in caplog.text  # decimal, %s
+    assert "got no value for EPCs [242, 243]" in caplog.text  # decimal, %s
 
 
 # ---------------------------------------------------------------- T4 ----
@@ -790,9 +792,7 @@ async def test_f4_verification_max_opc_degrades_gracefully(
     notified = []
     monkeypatch.setattr(connector, "async_update_listeners", lambda: notified.append(1))
     caplog.set_level(logging.WARNING, logger=LOGGER)
-    await _run_verification(
-        connector, monkeypatch, [0x80, 0xB0], EchonetMaxOpcError(1)
-    )
+    await _run_verification(connector, monkeypatch, [0x80, 0xB0], EchonetMaxOpcError(1))
     assert "Targeted poll failed for EPCs [128, 176]" in caplog.text
     assert connector.data == {0x80: b"\x30", 0xA0: b"\x41"}
     assert notified == []
