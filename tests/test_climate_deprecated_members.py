@@ -55,10 +55,12 @@ def test_g1_no_deprecated_attr_storage_usage():
     never match the deprecated literal.
     """
     src = inspect.getsource(EchonetClimate)
-    pattern = re.compile(r"_attr_(current_temperature|target_temperature|temperature_unit)\b")
-    assert not pattern.search(src), (
-        f"deprecated _attr_ member still used: {pattern.search(src).group(0)}"
+    pattern = re.compile(
+        r"_attr_(current_temperature|target_temperature|temperature_unit)\b"
     )
+    assert not pattern.search(
+        src
+    ), f"deprecated _attr_ member still used: {pattern.search(src).group(0)}"
 
 
 # ---------------------------------------------------------------------------
@@ -67,8 +69,12 @@ def test_g1_no_deprecated_attr_storage_usage():
 
 
 def test_g2_native_properties_are_defined_here():
-    assert isinstance(EchonetClimate.__dict__.get("native_current_temperature"), property)
-    assert isinstance(EchonetClimate.__dict__.get("native_target_temperature"), property)
+    assert isinstance(
+        EchonetClimate.__dict__.get("native_current_temperature"), property
+    )
+    assert isinstance(
+        EchonetClimate.__dict__.get("native_target_temperature"), property
+    )
 
 
 def test_g2_non_deprecated_members_still_overridden():
