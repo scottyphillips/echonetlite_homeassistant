@@ -158,10 +158,6 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
 
     @property
     def native_current_temperature(self) -> float | None:
-        return self.current_temperature
-
-    @property
-    def current_temperature(self) -> float | None:
         """Return the current room temperature."""
         _val = self.coordinator.data.get(ENL_HVAC_ROOM_TEMP)
         # 0x7F: Overflow, 0x80: Underflow, 0x7E: Value cannot be returned
@@ -171,10 +167,6 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
 
     @property
     def native_target_temperature(self) -> float | None:
-        return self.target_temperature
-
-    @property
-    def target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         _val = self.coordinator.data.get(ENL_HVAC_SET_TEMP)
         # -3: Rule of thumb, 0xFD: Temperature indeterminable
@@ -577,7 +569,12 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         if abs(req - round(req)) < 1e-9:
             res = int(round(req))
         else:
-            prev = self._attr_target_temperature
+            # Read the *current* setpoint via the native property: the old
+            # `_attr_`-form storage for the target temperature is a
+            # deprecated alias (HA 2027.11 removal) and was never assigned
+            # by this integration anyway, so the old read always saw None
+            # (issue #284 / 010).
+            prev = self.native_target_temperature
             frac = req - math.floor(req)
 
             if abs(frac - 0.5) < 1e-9 and prev is not None:
