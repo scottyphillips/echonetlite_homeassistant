@@ -646,7 +646,6 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
             get_last_statistics,
             get_metadata,
         )
-        from sqlalchemy.exc import SQLAlchemyError
 
         recorder = get_instance(self.hass)
         if not await recorder.async_db_ready:
@@ -674,7 +673,12 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
 
         try:
             return await recorder.async_add_executor_job(get_recorded_reading)
-        except SQLAlchemyError:
+        except Exception:
+            # Any failure of the backfill must not lose the entity: an
+            # exception escaping async_added_to_hass makes EntityPlatform
+            # roll back and re-raise, and _async_add_entities catches per
+            # entity, so the gas sensor alone is dropped for this setup.
+            # Fall back to the first reading as the baseline instead.
             _LOGGER.debug("Could not restore the Rinnai gas reading", exc_info=True)
             return None
 
