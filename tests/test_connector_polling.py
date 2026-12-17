@@ -695,3 +695,85 @@ async def test_t8_empty_ntfmap_is_a_noop(make_connector, monkeypatch):
     )
     await connector.async_update_callback(isPush=True)
     assert touched == []
+
+
+# ---------------------------------------------------------------- F4 ----
+
+
+async def _run_verification(connector, monkeypatch, epcs, error):
+    """Run ``async_set_and_verify`` with ``_instance.update`` stubbed to
+    raise ``error``, and await the background verify() task.
+
+    The task is captured through ``hass.async_create_task`` so awaiting it
+    re-raises any escape: pre-fix, ``poll_pychonet_specific``'s bare
+    ``update()`` lets TimeoutError / EchonetMaxOpcError propagate through
+    verify() as an unhandled task exception (proposal 007 F4)."""
+
+    async def boom(epc_list, no_request=False):
+        raise error
+
+    connector._instance.update = boom
+    created = []
+
+    def capture(coro):
+        task = asyncio.ensure_future(coro)
+        created.append(task)
+        return task
+
+    monkeypatch.setattr(connector.hass, "async_create_task", capture)
+
+    async def set_coro():
+        return None
+
+    await connector.async_set_and_verify(epcs, set_coro())
+    (task,) = created
+    await task
+
+
+@pytest.mark.asyncio
+async def test_f4_verification_timeout_degrades_gracefully(
+    make_connector, monkeypatch, caplog
+):
+    """A genuine device timeout during post-set verification (update()
+    raises TimeoutError — it never returns False) must not escape the
+    background task: the "Targeted poll failed" warning fires, poll returns
+    {} so verify()'s ``if confirmed:`` skips the merge, and self.data /
+    listeners are untouched (proposal 007 F4 escape shape 1). Unit-level
+    stub per the proposal's test impact."""
+    connector = make_connector()
+    connector.data = {0x80: b"\x30", 0xA0: b"\x41"}
+    notified = []
+    monkeypatch.setattr(connector, "async_update_listeners", lambda: notified.append(1))
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    await _run_verification(
+        connector,
+        monkeypatch,
+        [0x80, 0xB0],
+        TimeoutError("Pychonet UDP request timeout."),
+    )
+    assert "Targeted poll failed for EPCs [128, 176]" in caplog.text
+    assert connector.data == {0x80: b"\x30", 0xA0: b"\x41"}
+    assert notified == []
+
+
+@pytest.mark.asyncio
+async def test_f4_verification_max_opc_degrades_gracefully(
+    make_connector, monkeypatch, caplog
+):
+    """A truncated verification (device rejects the batch size → update()
+    raises EchonetMaxOpcError, e.g. climate's dual-EPC [0x80, 0xB0] checks)
+    escapes the background task the same way as a timeout. Same graceful
+    contract: warning, no raise, data and listeners untouched. No batch-size
+    adjustment here — MPC belongs to the regular poll path (proposal 007
+    F4 escape shape 2)."""
+    connector = make_connector()
+    connector.data = {0x80: b"\x30", 0xA0: b"\x41"}
+    notified = []
+    monkeypatch.setattr(connector, "async_update_listeners", lambda: notified.append(1))
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    await _run_verification(
+        connector, monkeypatch, [0x80, 0xB0], EchonetMaxOpcError(1)
+    )
+    assert "Targeted poll failed for EPCs [128, 176]" in caplog.text
+    assert connector.data == {0x80: b"\x30", 0xA0: b"\x41"}
+    assert notified == []
