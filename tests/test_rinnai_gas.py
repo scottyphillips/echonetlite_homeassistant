@@ -272,6 +272,7 @@ async def test_upgrade_falls_back_to_long_term_statistics(tmp_path, monkeypatch)
             id="database-not-ready",
         ),
         pytest.param({"error": SQLAlchemyError("locked")}, id="database-error"),
+        pytest.param({"error": RuntimeError("boom")}, id="non-db-error"),
     ],
 )
 async def test_unusable_recorder_history_keeps_first_reading(
