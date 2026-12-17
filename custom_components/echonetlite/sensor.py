@@ -629,10 +629,18 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
 
     _reading: Optional[RinnaiGasReading] = None
 
+    def __init__(self, coordinator, config, epc_code, attributes) -> None:
+        super().__init__(coordinator, config, epc_code, attributes)
+        # MultiplierProcessor is bypassed for this sensor; derive the
+        # liters-per-unit divisor from the same CONF_MULTIPLIER the
+        # attributes carry so the two cannot diverge. 1/0.001 == 1000.0
+        # exactly, so this is behaviour-neutral.
+        self._liters_per_unit = 1 / attributes[CONF_MULTIPLIER]
+
     @property
     def native_value(self):
         if self._reading is not None:
-            return self._reading.total / 1_000
+            return self._reading.total / self._liters_per_unit
         return None
 
     @property
@@ -657,11 +665,6 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
             get_last_statistics,
             get_metadata,
         )
-        from sqlalchemy.exc import SQLAlchemyError
-
-        recorder = get_instance(self.hass)
-        if not await recorder.async_db_ready:
-            return None
 
         def get_recorded_reading():
             metadata = get_metadata(self.hass, statistic_ids={self.entity_id}).get(
@@ -684,9 +687,19 @@ class RinnaiGasSensor(EchonetSensor, RestoreEntity):
             return None
 
         try:
+            recorder = get_instance(self.hass)
+            if not await recorder.async_db_ready:
+                return None
             return await recorder.async_add_executor_job(get_recorded_reading)
-        except SQLAlchemyError:
-            _LOGGER.debug("Could not restore the Rinnai gas reading", exc_info=True)
+        except Exception:
+            # Any failure of the backfill must not lose the entity: an
+            # exception escaping async_added_to_hass makes EntityPlatform
+            # roll back and re-raise, and _async_add_entities catches per
+            # entity, so the gas sensor alone is dropped for this setup.
+            # Fall back to the first reading as the baseline instead.
+            # Warning, not debug: a swallowed failure can leave the meter
+            # with the wrong baseline, so it must stay findable in the log.
+            _LOGGER.warning("Could not restore the Rinnai gas reading", exc_info=True)
             return None
 
     @callback
