@@ -148,7 +148,11 @@ async def test_real_reset_and_restore_from_disk(
     # path — fake_hass is per-test. The connector stays bound to fake_hass
     # (make_connector's factory closes over it); the entity platform and
     # the restore-state lifecycle run on this instance, which is what the
-    # disk round-trip pins.
+    # disk round-trip pins. Stop phase 1 first so the restart stays
+    # sequential; async_stop ignores never-started instances (NOT_RUNNING,
+    # HA 2026.12.2 core.py:1203), so the fixture's teardown stop remains
+    # a safe no-op.
+    await fake_hass.async_stop()
     hass = HomeAssistant(str(tmp_path))
     await prepare_registries(hass)
     try:
@@ -331,6 +335,9 @@ async def test_restored_reading_takes_precedence_over_recorder(
     coordinator.async_set_update_error(UpdateFailed("offline"))
     await restore_state.async_get(hass).async_dump_states()
 
+    # Sequential restart: stop phase 1 before phase 2 starts (the no-op
+    # safety note lives in test_real_reset_and_restore_from_disk).
+    await fake_hass.async_stop()
     hass = HomeAssistant(str(tmp_path))
     await prepare_registries(hass)
     try:
