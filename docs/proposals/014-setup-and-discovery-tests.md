@@ -358,18 +358,30 @@ are recorded here and in the PR description, not fixed:
 
 ## 9. Validation checklist
 
-- [ ] `.venv/bin/python -m pytest tests/test_setup_budgets.py tests/test_discovery_flow.py -v`
-      green from the repo root.
-- [ ] Mutation demos (008/013 precedent), each reverted with `git diff`
+Executed 2026-12-17 on top of `a014cb2` (baseline master `0d0f718`); counts
+drift, so re-run the commands rather than trusting the numbers.
+
+- [x] `.venv/bin/python -m pytest tests/test_setup_budgets.py tests/test_discovery_flow.py -v`
+      green from the repo root — 27 passed (10 D1: T0a/T0b + T1–T8;
+      17 D2 incl. parametrised E7c), ~2 s.
+- [x] Mutation demos (008/013 precedent), each reverted with `git diff`
       clean afterwards:
       (a) flip the instance-budget comparison at `__init__.py:336`
-      (`<` → `>`) → T4 red;
+      (`<` → `>`) → T4 red (`test_t4_instance_budget_exhaustion` FAILED);
       (b) drop the `old_host or` short-circuit at `config_flow.py:143` →
-      E6 red (instance C keeps the old host).
-- [ ] Full suite (`.venv/bin/python -m pytest tests -q`) still green.
-- [ ] `.venv/bin/black --check tests/ custom_components/` clean.
-- [ ] `flake8 custom_components tests --count --select=E9,F63,F7,F82` and
+      E6 red (instance C keeps the old host; `test_e6_ip_change_rewrites_entry_and_reloads`
+      FAILED — hosts came back `[old, new, old]` instead of `[old, new, new]`).
+- [x] Full suite (`.venv/bin/python -m pytest tests -q`) still green —
+      409 passed, 1 skipped (hardware-gated `live`).
+- [x] `.venv/bin/black --check tests/ custom_components/` clean (both new
+      files needed one reformat pass before the gate).
+- [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82` and
       `python -m compileall -q custom_components tests` clean.
-- [ ] `git diff --stat` vs master touches only `docs/` and `tests/`
+- [x] `git diff --stat` vs master touches only `docs/` and `tests/`
       (no production file) — the precondition for the combined
       spec+implementation PR.
+
+Implementation note found while writing T7: `DataUpdateCoordinator.async_set_updated_data`
+is a synchronous `@callback` (HA 2026.12, `update_coordinator.py:685-686`), which is
+why Pass 2 calls it un-awaited at `__init__.py:429` — correct as shipped, but any
+test spy on it must be sync too (an async spy silently never runs).
