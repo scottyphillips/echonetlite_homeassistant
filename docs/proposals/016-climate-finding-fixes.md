@@ -151,11 +151,19 @@ and `_set_attrs`, and give `'off'` an explicit branch in
   mapping to match `hvac_action`'s unknown branch — rejected because
   `hvac_mode` must return a member of `hvac_modes`, and OFF is the
   only universally available one.
-- `_set_attrs`: add the same membership guard (including the silent
-  `'off'` acceptance) alongside the existing `("auto", "other")`
-  exclusion, so `_last_mode` only ever holds valid `HVACMode` values.
-  Correct standalone; load-bearing once F3 makes the `as_idle` return
-  path live.
+- `_set_attrs`: add the same membership guard alongside the existing
+  exclusion, extended to `("auto", "other", "off")`, so `_last_mode`
+  only ever holds valid `HVACMode` values. Settling the `'off'`
+  question: **do not record it** — `'off'` is not a running mode, and
+  recording it would make `as_idle` return OFF instead of the last
+  running mode after a status-ON 0xFF reading. (Today `'off'` *is*
+  recorded — it is not in the `("auto", "other")` exclusion — so this
+  is a deliberate behaviour change, observable only under `as_idle`,
+  the sole reader of `_last_mode` (`climate.py:195`); `hvac_mode`
+  still returns `'off'` from its else-branch, the guard just skips
+  recording it, silently like `"auto"`/`"other"`.) Correct
+  standalone; load-bearing once F3 makes the `as_idle` return path
+  live.
 - `hvac_action`: exempt `'off'` from the unknown branch. With status
   ON and 0xB0 = `0xFF`, `'off'` currently falls into the unknown
   branch (warning + `HVACAction.IDLE`, `climate.py:231-233`) — a
@@ -173,6 +181,9 @@ and `_set_attrs`, and give `'off'` an explicit branch in
   most one warning per value per entity — `hvac_action`'s warning is
   brought in line with the same policy (its IDLE return for unknown
   values unchanged; `'off'` now takes its own silent branch above).
+  Implementation note: the seen-set is initialised in
+  `EchonetClimate.__init__` next to `_last_mode` (`climate.py:149`) —
+  the properties can be read before any lazy init would run.
 
 ### F4 — horizontal swing list falls back to the vertical option
 
@@ -248,7 +259,11 @@ per AGENTS.md.
   the F1 PR lands before F3 (§6), so the entry path is not live yet.
   New — the `'off'` decode (0xB0 = `0xFF`, status ON): `hvac_mode`
   returns `HVACMode.OFF` and `hvac_action` returns `HVACAction.OFF`,
-  neither warns (red pre-fix via `hvac_action`: warning + IDLE).
+  neither warns (red pre-fix via `hvac_action`: warning + IDLE). The
+  same test pins the recording decision: set heat first, then read
+  0xFF — `_last_mode` still holds HEAT, because `'off'` is not
+  recorded (pre-fix it would be, so that assertion is red pre-fix
+  too).
 - **F4** (`tests/test_climate_traits.py`): new test — 0xA5 settable,
   `ha_ui_swing=["upper", "central"]`, no `swing_horiz`. No existing
   test depends on the fallback, so this is the only guard: assert the
