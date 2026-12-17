@@ -1,12 +1,31 @@
 # Proposal 005: Setup, config flow and platform coverage (direction-level)
 
-> **Status:** Proposed — direction-level only. Each area below needs a scoping decision
-> before it becomes an implementation spec with exact test cases.
-> **Created:** 2026-12-16 · **Source:** December 2026 codebase review session
+> **Status:** Proposed — direction-level only. Rev 2 records the review scoping
+> guidance (below); each area still needs its own spec before implementation —
+> D4's is [008](008-sensor-value-pipeline-tests.md).
+> **Created:** 2026-12-16 · **Rev 2:** 2026-12-17 (review scoping) · **Source:** December 2026 codebase review session
 > **Related:** [001](001-test-foundation.md) fixtures; [003](003-connector-polling-tests.md)
 > covers the connector internals this proposal deliberately excludes.
 
 ---
+
+## Review scoping (rev 2, 2026-12-17)
+
+The review directed scoping **one area at a time rather than approving this
+proposal as a block**, in this order:
+
+1. **D4 — sensor value pipeline** first: test the processors directly. "It
+   affects the readings users see and requires almost no faking."
+   → spec: [008](008-sensor-value-pipeline-tests.md).
+2. **D3 — options flow schema** next: also cheap. Keep it **tests-only** —
+   the style findings (misplaced docstring at `config_flow.py:341`,
+   `str.strip(x)` at `:180`) are deferred out of D3 so the batch stays
+   tests-only.
+3. **D1 then D2 — setup and discovery**: these need more decisions about
+   what to fake before they can be spec'd.
+4. **D5 — climate** last: the biggest job. Keep the `async_add_devices`
+   migration **separate** from the test work, and only after the trait tests
+   exist.
 
 ## Why these are direction-level
 
@@ -65,6 +84,9 @@ tests with high regression value (a broken schema bricks the options UI).
 misplaced docstring at `:341` and `str.strip(x)` at `:180` (style findings from the
 review) are fixed here or deferred to a sweep.
 
+**Decision (rev 2):** tests-only — the style fixes at `:341`/`:180` are
+deferred out of this area so its spec stays tests-only.
+
 ## D4 — Sensor value pipeline (`sensor.py:96-230`, `EchonetSensor` at `:433+`)
 
 **What it does:** the `ValueProcessor` chain (Extraction → Multiplier → Accessor/DictKey
@@ -78,6 +100,10 @@ processing contexts are plain dataclasses, so processor-level tests are pure and
 pure, covers the arithmetic and unit paths) or end-to-end through a constructed entity
 (needs the 001 fixtures; covers wiring). Both have a place; processors first.
 
+**Decision (rev 2):** processors directly — see
+[008](008-sensor-value-pipeline-tests.md). The end-to-end (entity-wiring)
+half stays a possible follow-up.
+
 ## D5 — Climate platform (`climate.py`, 591 lines)
 
 **What it does:** `EchonetClimate` (`:91+`) maps HVAC mode / swing / temperature /
@@ -90,6 +116,9 @@ the deprecated `async_add_devices` API (review finding). Highest value, highest 
 **Direction / decision needed:** needs setmap-driven Wire fixtures per device class
 (HVAC vs AirCleaner differ); decide scope (mode mapping only vs full trait coverage) and
 whether the `async_add_devices` migration is bundled or separate.
+
+**Decision (rev 2):** the `async_add_devices` migration is **not** bundled —
+it stays a separate change, after the trait-mapping tests exist.
 
 ## Validation checklist (applies to whichever spec emerges)
 
