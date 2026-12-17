@@ -47,7 +47,10 @@ as `flake8 custom_components tests --count --select=E9,F63,F7,F82` instead.
 ## Standing conventions
 
 - **Proposal-first**: no code lands without an approved proposal
-  (`docs/proposals/README.md` has the status table). Implement test-first:
+  (`docs/proposals/README.md` has the status table). Proposals that touch
+  no production code (docs or tests only) may ship the spec and a draft
+  implementation in one PR; review approves both together. Production
+  changes still need an approved proposal first. Implement test-first:
   the guarding test is written, run and shown **failing** before the fix.
 - Branches: `fix/<topic>` (or `feat/…`); implementations open as PRs with
   `gh pr create` (gh is installed and authenticated) and are **merged only
