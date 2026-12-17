@@ -28,15 +28,18 @@ so tests exercise the real pychonet stack — no HA instance, no devices.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest tests -v          # full suite (~100 s)
+.venv/bin/python -m pytest tests -v          # full suite (~100 s); CI test job
 .venv/bin/python -m pytest tests/test_sharp_fps42y.py -v   # Sharp standalone
 .venv/bin/black --check tests/ custom_components/          # formatting gate
 flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics  # CI hard gate
 python -m compileall -q custom_components tests            # CI compile check
 ```
 
-CI (`.github/workflows/python-app.yml`) is static-only: the flake8 hard gate
-above plus `compileall`; the test suite is run locally before pushing. Do not
+CI (`.github/workflows/python-app.yml`) runs two jobs: `build` is static-only
+(the flake8 hard gate above plus `compileall`), and `test` installs
+`requirements-dev.txt` and runs the offline suite (`python -m pytest tests -q`)
+against the fake Wire server — no HA instance, no devices, and the hardware-
+gated `live` tests skip themselves when `ECHONETLIVE_HOST` is unset. Do not
 claim a gate is green without pasting its real output. Locally, bare
 `flake8 .` also scans `.venv/` (the repo carries no exclude config) — run it
 as `flake8 custom_components tests --count --select=E9,F63,F7,F82` instead.
