@@ -1,6 +1,6 @@
 # 011 — Rinnai gas sensor (PR #281) follow-up findings
 
-> **Status:** Proposed (rev. 2 — F3's migration scoped after the maintainer follow-up: design added, recommendation flips to the scoped refactor, option A kept as fallback. F1/F2/F4 unchanged.)
+> **Status:** Proposed (rev. 3 — PR #298 review round: F2's catch extended to the whole backfill and raised to warning (F2 §Review round); the two-phase disk tests stop phase 1 before phase 2 starts (F3 §Test impact). rev. 2 — F3's migration scoped after the maintainer follow-up: design added, recommendation flips to the scoped refactor, option A kept as fallback. F1/F4 unchanged.)
 > **Created:** 2026-12-17
 > **Source:** Review of PR #281 (leonunix, "Fix Rinnai gas usage spikes after reconnect"), merged as `53aa1e7` on 2026-12-17 at the maintainer's direction. The PR landed **without a prior proposal doc** — a deviation from the proposal-first rule, recorded here so the index stays accurate. The review hand-verified the `advance()` state machine against both scenarios, checked the pychonet side (`GasMeter` 0xE0 → `_int`; manufacturer 0x000059 → `"Rinnai"`, `pychonet/lib/const.py:146`) and the HA recorder/statistics API usage against the installed core (2026.12.2), and ran the full suite at the merge baseline. The items below are the residual findings.
 > **Baseline:** master `53aa1e7` — suite 358 passed / 1 skipped (`.venv/bin/python -m pytest tests -q`, ~101 s). The merge tree is byte-identical to the reviewed PR head `2c9778e` (`git diff 2c9778e 53aa1e7` is empty). pychonet 2.8.2 and HA 2026.12.2 in the Python 3.14 venv (pins: `requirements-dev.txt`, `manifest.json`).
@@ -53,6 +53,13 @@ Secondary note (no action proposed): `await recorder.async_db_ready` (:652) runs
 - **B — catch `SQLAlchemyError` plus the specific API-surface errors** (`AttributeError`, `TypeError`). Narrower guessing about future refactors; the general escape stays open. Rejected.
 - **C — do nothing;** the record here is the mitigation. Rejected: the failure mode (entity loss) outweighs the one-line cost.
 
+### Review round (PR #298)
+
+The implementation review refined option A twice (verified in the Python 3.14 venv, HA 2026.12.2, on the review-round tree — branch head `1c8aae4` merged with master `9d78631`):
+
+- **Catch scope.** The first cut caught only the executor-job call, leaving `get_instance(self.hass)` and `await recorder.async_db_ready` above the `try` — an error from either still dropped the entity, contradicting the fix's own "any failure" comment. Both lines now sit inside the `try`, so the comment and the code agree. Guarded test-first: two parameters added to `test_unusable_recorder_history_keeps_first_reading` — `instance-error` (the patched `get_instance` raises `RuntimeError("boom")`) and `db-ready-error` (the stub's `async_db_ready` future is pre-set with the exception) — shown failing before the move (`.venv/bin/python -m pytest tests/test_rinnai_gas.py -q -k 'instance-error or db-ready-error'` → 2 failed, `RuntimeError` escaping `add_to_platform_finish`) and green after (whole file: 17 passed).
+- **Log level.** Raised from `debug` to `warning`, keeping `exc_info=True` — this overrides option A's "keep the debug log". The broadened catch also swallows programming bugs, and a failed backfill can leave the meter with the wrong baseline; that must stay findable in the log. No test asserts the level (no `caplog` in the file).
+
 ### Test impact (test-first)
 
 One parameter added to `test_unusable_recorder_history_keeps_first_reading`: `{"error": RuntimeError("boom")}` — the stub raises it from `get_metadata` (tests/test_rinnai_gas.py:186-190). Shown failing before the fix: the exception escapes `make_meter`'s `add_to_platform_finish` and the test errors; after broadening the catch it passes with the baseline = first reading (0.240). The existing `SQLAlchemyError` parameter keeps pinning the caught shape.
@@ -100,6 +107,8 @@ Effort: ~60 changed lines (`tests/helpers.py` profile + `make_meter`/`start_hass
 ### Test impact
 
 B: no assertion changes (construction only, plus the `uidi` override noted in step 1); the suite must stay green at 358 passed / 1 skipped. If variant (b) lands: lower `message_timeout` per 003 decision 2, and the offline step's `DeviceTimeoutError` path replaces `async_set_update_error`. A: none (docs/process).
+
+Review round (PR #298): the two-phase disk tests stop phase 1 (`await fake_hass.async_stop()`) before phase 2 starts, restoring the sequential restart shape. Verified no-op-safe: a never-started `HomeAssistant` sits in `NOT_RUNNING` and `async_stop` returns immediately on it (HA 2026.12.2 `core.py:1203`; confirmed in the venv — the state is unchanged across double calls), so the fixture's teardown stop remains safe. The pre-refactor code's between-phases stop was equally ceremonial (those instances were never `async_start`ed); the tweak is shape fidelity, not a runtime change.
 
 ## F4 — Record only: inherent ambiguity of the reset heuristic (no action)
 
