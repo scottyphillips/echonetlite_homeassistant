@@ -336,13 +336,12 @@ async def test_t4_singleton_not_in_full_list_is_skipped(wire, make_connector):
 async def test_t5_mpc_capacity_two_shrinks_to_three_at_batch_size_four(
     mpc_connector,
 ):
-    """Capacity 2 at batch size 4: ``max(2, MIN_UPDATE_BATCH_SIZE, 4 - 1)``
-    = max(2, 3, 3) = 3 (connectors.py:515-517) — at this batch size the
-    MIN floor and the ``batch_size_max - 1`` term tie, so this test does
+    """Capacity 2 at batch size 4: ``max(2, MIN_UPDATE_BATCH_SIZE)`` = 3
+    (proposal 007 F3's formula) — the MIN floor binds, so this test does
     not discriminate the floor; its unique effect is covered by
-    test_t5_mpc_min_floor_refuses_to_shrink. With the default 10,
-    capacity 2 would yield 9, above the demonstrated capacity (PR
-    finding F3).
+    test_t5_mpc_min_floor_refuses_to_shrink. Under the old formula's
+    ``batch_size_max - 1`` term, capacity 2 at the default 10 would have
+    yielded 9, above the demonstrated capacity (PR finding F3).
     """
     connector, updates = mpc_connector
     connector._user_options[CONF_BATCH_SIZE_MAX] = 4
@@ -357,13 +356,12 @@ async def test_t5_mpc_capacity_two_shrinks_to_three_at_batch_size_four(
 @pytest.mark.asyncio
 async def test_t5_mpc_min_floor_refuses_to_shrink(mpc_connector):
     """The MIN_UPDATE_BATCH_SIZE floor is the only thing preventing a
-    shrink below 3: at batch size 3 with capacity 2,
-    ``max(2, 3, 3 - 1)`` = 3 >= 3 → UpdateFailed "rejected batch even at
-    minimum size" and nothing persisted (connectors.py:515-522). Without
-    the floor term, max(2, 2) = 2 would shrink below the minimum and
-    this test fails. The floor changes the result only for batch sizes
-    <= 3 — at 4 it ties with the ``bs - 1`` term (see the preceding
-    test); PR finding F3.
+    shrink below 3: at batch size 3 with capacity 2, ``max(2, 3)`` = 3 >=
+    3 → UpdateFailed "rejected batch even at minimum size" and nothing
+    persisted (connectors.py:515-522 at baseline). Without the floor term,
+    max(2, 2) = 2 would shrink below the minimum and this test fails. The
+    floor binds for every capacity <= 3 regardless of the current batch
+    size; PR finding F3.
     """
     connector, updates = mpc_connector
     connector._user_options[CONF_BATCH_SIZE_MAX] = 3

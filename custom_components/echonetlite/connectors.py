@@ -508,13 +508,16 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
 
             except EchonetMaxOpcError as ex:
                 # Memory Pressure Control (MPC): Device rejected batch size, adjust and retry
-                # 1. Adjust batch size
+                # 1. Adjust batch size — jump straight to the (floored)
+                # demonstrated capacity in one step. The old
+                # "at most one below current" term (batch_size_max - 1)
+                # could pick a size above the demonstrated capacity and
+                # only converged one shrink per failed cycle
+                # (proposal 007 F3).
                 batch_size_max = self._user_options.get(
                     CONF_BATCH_SIZE_MAX, MAX_UPDATE_BATCH_SIZE
                 )
-                batch_data_len = max(
-                    ex.args[0], MIN_UPDATE_BATCH_SIZE, batch_size_max - 1
-                )
+                batch_data_len = max(ex.args[0], MIN_UPDATE_BATCH_SIZE)
 
                 if batch_data_len >= batch_size_max:
                     raise UpdateFailed(
