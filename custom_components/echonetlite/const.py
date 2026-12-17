@@ -1468,6 +1468,11 @@ USER_OPTIONS = {
     ENL_AIR_HORZ: {"option": "swing_horiz", "option_list": AIRFLOW_HORIZ_OPTIONS},
     ENL_HVAC_MODE: {
         "option": CONF_OTHER_MODE,
+        # 016 F3: the one scalar (Select) entry — resolve_user_option
+        # validates it against HVAC_MODE_OPTIONS instead of coercing to
+        # False (shape-inference from option_list was rejected as
+        # fragile; the marker keeps the schema here).
+        "scalar": True,
         "option_list": [
             {"value": "as_off", "label": "As Off"},
             {"value": "as_idle", "label": "As Idle"},
