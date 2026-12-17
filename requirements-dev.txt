@@ -10,6 +10,9 @@
 # The pychonet pin mirrors custom_components/echonetlite/manifest.json;
 # after bumping the manifest, re-derive it with:
 #   python -c "import json; print([r for r in json.load(open('custom_components/echonetlite/manifest.json'))['requirements'] if r.startswith('pychonet')][0])"
+# homeassistant is deliberately unpinned: local dev and CI both install the
+# latest HA, so a breaking release turns CI red at release time (early warning).
+# An unrelated HA update can also turn CI red — triage it rather than pin.
 homeassistant
 pytest
 pytest-asyncio
