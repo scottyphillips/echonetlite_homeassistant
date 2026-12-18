@@ -1,13 +1,14 @@
 # Proposal 018: Sensor dynamic icon fix (008-F2)
 
-> **Status:** Implemented — via PR #312: test-first implementation after
-> approval on master (`406e937`, spec PR #311 `da85be6`); review round 1
-> (2026-12-19): stale line refs dropped from the new code comment
-> (reviewer-directed), stale-icon persistence pinned (G3b sequence), G2b
-> HA-bump note added, bookkeeping flipped in-PR (this file, the README
-> row, tracker 008-F2 §1 → §5). Verdict: approve once the two blocking
-> items are fixed — both fixed in this PR. Gates: 465 passed / 1 skipped;
-> black, flake8, compileall clean.
+> **Status:** Implemented — via PR #312 (merge `b77ba25`): test-first
+> implementation after approval on master (`406e937`, spec PR #311
+> `da85be6`); review round 1 (2026-12-19): stale line refs dropped from
+> the new code comment (reviewer-directed), stale-icon persistence pinned
+> (G3b sequence), G2b HA-bump note added, bookkeeping flipped in-PR (this
+> file, the README row, tracker 008-F2 §1 → §5); round 2: archived
+> Source link fixed, G1 guard leads (mutation (a) fails there), §6 boxes
+> ticked. Verdict: approved — nothing blocks the merge. Gates: 465 passed
+> / 1 skipped; black, flake8, compileall clean; CI green (test 3m7s).
 > **Created:** 2026-12-18
 > **Source:** [outstanding-tasks](../../outstanding-tasks.md) §1 (008-F2,
 > trace completed rev 2/3), originating from
@@ -15,8 +16,8 @@
 > separate fix later").
 > **Baseline:** master `aaa11c4` (4.0.10 released — the first release after
 > the held-publish decision closed).
-> **Release:** 4.0.11 candidate (manifest bump timing is a merge-time
-> decision — see §6).
+> **Release:** 4.0.11 candidate (manifest bump deferred to release time —
+> decision recorded in §6).
 
 ---
 
@@ -333,9 +334,11 @@ No other production file changes. No const.py changes.
       the uplift PR; 4.0.10 tag is already published, so master now
       runs ahead of the tag). — Tracker §1 → §5 + README row +
       proposal header flipped in-PR per the round-1 review direction
-      (`f755a02`); merge-sha backfill post-merge (`cefc03e`/`406e937`
-      precedent). Manifest bump remains deferred to merge/release —
-      maintainer's call.
+      (`f755a02`); merge-sha backfilled post-merge in the header + README
+      row (`b77ba25`, `cefc03e`/`406e937` precedent). Manifest bump:
+      decided post-review — deferred to release time (the approved PR
+      merged without it; master is ahead of the published 4.0.10 tag;
+      the next release carries 4.0.11).
 
 ## 7. Non-goals
 
