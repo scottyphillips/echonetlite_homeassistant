@@ -44,51 +44,8 @@
 
 ## 1. Actionable open tasks
 
-Recommended order: **008-F2 → cosmetic sweep** (the 005-D5
-rename: optional, only alongside other work).
-
-### 008-F2 — sensor icon never reaches the entity
-
-Small real bug: HA keeps showing the init-time icon.
-
-- **Source:** [008](proposals/archive/008-sensor-value-pipeline-tests.md)
-  §4 F2 ("review confirmed, separate fix later").
-- **Spec:** [018](proposals/018-sensor-dynamic-icon-fix.md) — approved via
-  PR #311 (`da85be6`) after review rounds 1-2; implementation queued
-  test-first (the spec's §4 G1-G4 plan supersedes the sketch below).
-- **Trace (rev 2, corrected rev 3, at baseline):** `ProcessingContext`
-  receives `attributes=self._sensor_attributes` (`sensor.py:540`) and
-  `__init__` stores it **without a copy** (`:481`) — so `IconProcessor`'s
-  mutation (`:216-230`) lands in the entity's own dict, and an `icon`
-  property reading `self._sensor_attributes.get(CONF_ICON)` would see it.
-  **But the dict is frequently shared:** the setup paths pass
-  `_enl_op_codes[op_code]` (`:278`) and `ENL_OP_CODES["default"]` (`:458`)
-  by reference, and `:448`'s `_enl_op_codes.get(op_code, …)` returns the
-  coordinator's own inner dict by reference on the found path (only its
-  `| {…}` fallback builds a new dict) — the `|` at `:264` copies just the
-  outer dict. So each update also mutates module-level config,
-  contaminating any other entity sharing that op_code.
-- **Contamination scope (rev 3):** `IconProcessor` only writes when
-  `CONF_ICON_POSITIVE in attrs` (`:220-224`), and only two `const.py`
-  entries define the triplet (`0xE0` solar, `0xD3` power — verified rev 3),
-  so contamination is limited to those; the default dict is safe. The
-  realistic victim is two devices of the same class (e.g. two batteries or
-  two solar units) — each would show whichever device updated last, so a
-  bare `icon` property reading the shared dict would make the symptom
-  *worse*, not better. This is why the fix is both halves.
-- **Fix shape:** a shallow `dict(attributes)` copy in `__init__` is enough
-  (icon is a top-level string) **plus** the `icon` property (or stop
-  mutating in the processor). Visible impacts (rev 3, verified at
-  baseline): the `0xD3` power entry (`const.py:865-871` — battery-arrow
-  triplet, no static `CONF_ICON`) always shows `None`; the solar `0xE0`
-  entry (`const.py:639-646`) keeps its static outline icon and never
-  switches to its filled "positive" icon.
-- **Test-first (rev 3):** the red test is a two-entity pair sharing one
-  `_enl_op_codes[op_code]` dict with opposite-sign values — it shows the
-  contamination and guards the `icon` property. 008's S4 pins assert the
-  processor mutates `attrs` (`test_icon_sign_branches`,
-  `test_icon_mutates_attributes_in_place`) — they need updating alongside
-  the fix.
+Recommended order: **cosmetic sweep → 280-A spec** (008-F2 closed via
+018 — §5; the 005-D5 rename: optional, only alongside other work).
 
 ### Cosmetic sweep (batch: 006-F4, 005-style, 004-deferred)
 
@@ -327,6 +284,12 @@ re-discovering them:
   bite for *string* values on temperature/humidity/power sensors — an
   unlikely case. Closed rather than kept as "depends on intent" (rev 2
   review).
+- **008-F2** — sensor icon never reaches the entity: **fixed via 018**
+  (PR #312), test-first — per-entity `dict(attributes)` copy in
+  `EchonetSensor.__init__` + an `icon` property re-reading it (the dead
+  `_attr_icon` snapshot removed); sign-based-icon persistence pinned
+  (G3b). Implementation review round 1: stale line refs dropped from
+  the code comment; bookkeeping flipped in-PR.
 - **015 F1 / F3 / F4** — climate unknown-mode guard, startup scalar
   USER_OPTIONS coercion, horizontal-swing vertical fallback: **fixed via
   016** (PR #307, `6ef2e39`), test-first.

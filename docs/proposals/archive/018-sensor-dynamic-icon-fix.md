@@ -1,14 +1,17 @@
 # Proposal 018: Sensor dynamic icon fix (008-F2)
 
-> **Status:** Approved — via PR #311 (merge `da85be6`): spec-only after
-> review rounds 1-2 (six points + three nits, all incorporated).
-> Implementation queued, test-first G1 → G2/G2b → G3 with the
-> red-before-fix runs shown in the PR; §6 gates include the G2b harness
-> declaration and the post-fix repro demo.
+> **Status:** Implemented — via PR #312: test-first implementation after
+> approval on master (`406e937`, spec PR #311 `da85be6`); review round 1
+> (2026-12-19): stale line refs dropped from the new code comment
+> (reviewer-directed), stale-icon persistence pinned (G3b sequence), G2b
+> HA-bump note added, bookkeeping flipped in-PR (this file, the README
+> row, tracker 008-F2 §1 → §5). Verdict: approve once the two blocking
+> items are fixed — both fixed in this PR. Gates: 465 passed / 1 skipped;
+> black, flake8, compileall clean.
 > **Created:** 2026-12-18
 > **Source:** [outstanding-tasks](../outstanding-tasks.md) §1 (008-F2,
 > trace completed rev 2/3), originating from
-> [008](archive/008-sensor-value-pipeline-tests.md) §4 F2 ("review confirmed,
+> [008](008-sensor-value-pipeline-tests.md) §4 F2 ("review confirmed,
 > separate fix later").
 > **Baseline:** master `aaa11c4` (4.0.10 released — the first release after
 > the held-publish decision closed).
@@ -268,22 +271,40 @@ No other production file changes. No const.py changes.
 
 ## 6. Validation checklist
 
-- [ ] G1 (+ G2, G2b) written and run **red** on master before the fix
-      (command shown in the PR).
-- [ ] Fix landed; G1–G3 + G2b green; G4 docstring reworded; suite green
+- [x] G1 (+ G2, G2b) written and run **red** on master before the fix
+      (command shown in the PR). — run at `406e937` + the tests-only
+      commit: 3 failed / 4 passed — G1 `None == arrow-up`, G2/G2b
+      `outline == filled`; G3 4/4 green by design (no-data paths must
+      not change).
+- [x] Fix landed; G1–G3 + G2b green; G4 docstring reworded; suite green
       (`.venv/bin/python -m pytest tests -q`; baseline 457 passed /
-      1 skipped at `aaa11c4` — re-count at merge).
-- [ ] Mutation demos (a)/(b)/(c) red, then reverted (`git diff` clean).
-- [ ] G2b harness declared in the PR (round-2 nit): which path was used
+      1 skipped at `aaa11c4` — re-count at merge). — 465 passed /
+      1 skipped; the `tests/` diff `aaa11c4..406e937` is empty, so the
+      branch-point count equals the baseline and the +8 are exactly the
+      new guards (G1/G2/G2b/G3×4/G3b).
+- [x] Mutation demos (a)/(b)/(c) red, then reverted (`git diff` clean).
+      — (a) drop the copy: G1 red via the contamination guard
+      (`shared.get(CONF_ICON) is None` → arrow-down leaked from B).
+      (b) drop the property: 5 red (G1/G2 `None`, G2b `KeyError:
+      'icon'`, G3-solar ×2 `None != static`). (c) serve `_attr_icon`
+      from the property: every icon read raises `AttributeError` — all
+      8 red; `_attr_icon` is annotation-only (entity.py:629) and no
+      value materialises on Python 3.14.10, so it never "returns None";
+      the stronger variant (re-add the `:490` assignment, property
+      serves it) gives the clean assertion reds (G1/G2/G2b).
+- [x] G2b harness declared in the PR (round-2 nit): which path was used
       — `async_write_ha_state()` or the `_async_calculate_state()`
-      fallback — and why.
-- [ ] Post-fix repro demonstration for reviewers (round-2 nit): the §3
+      fallback — and why. — `async_write_ha_state()` path; deviations
+      (DATA_INTEGRATIONS seed, `_attr_translation_key` cleared) declared
+      in the test docstring and the PR.
+- [x] Post-fix repro demonstration for reviewers (round-2 nit): the §3
       scenario re-run against the fixed code — `shared` carries no
       `CONF_ICON` (G1 green) and the two entities serve their own icons
       (arrow-up / arrow-down); the baseline last-writer-wins outcome is
-      visibly gone.
-- [ ] `.venv/bin/black --check tests/ custom_components/` clean.
-- [ ] `flake8 custom_components tests --count --select=E9,F63,F7,F82`
+      visibly gone. — G1 is the §3 scenario at entity level; the
+      red-pre-fix and green-post-fix outputs are both in the PR.
+- [x] `.venv/bin/black --check tests/ custom_components/` clean.
+- [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82`
       and `python -m compileall -q custom_components tests` clean.
 - [ ] `git diff --stat` touches `custom_components/echonetlite/sensor.py`,
       `tests/`, `docs/` only.
