@@ -478,7 +478,12 @@ class EchonetSensor(EchonetEntity, SensorEntity):
 
         name = get_device_name(coordinator, config)
         self._op_code = epc_code
-        self._sensor_attributes = attributes
+        # Copy: the setup path passes module-level config dicts by reference
+        # (sensor.py:715, 785, 823) and IconProcessor mutates them on every
+        # update (sensor.py:226-230); a shared dict leaks one entity's
+        # sign-based icon into every other entity on the same op_code
+        # (018 §1, finding F2).
+        self._sensor_attributes = dict(attributes)
         self._attr_unique_id = self._build_unique_id(self._op_code)
         self._device_name = name
         self._server_state = self.coordinator._api._state[
@@ -487,7 +492,6 @@ class EchonetSensor(EchonetEntity, SensorEntity):
 
         _attr_keys = self._sensor_attributes.keys()
 
-        self._attr_icon = self._sensor_attributes.get(CONF_ICON)
         self._attr_device_class = self._sensor_attributes.get(CONF_TYPE)
         self._attr_state_class = self._sensor_attributes.get(CONF_STATE_CLASS)
 
@@ -523,6 +527,14 @@ class EchonetSensor(EchonetEntity, SensorEntity):
     def native_value(self):
         """Return the state of the sensor."""
         return self.get_attr_native_value()
+
+    @property
+    def icon(self):
+        """Return the icon, re-read each access so the dynamic sign-based
+        icon written by IconProcessor reaches the entity. Shadows HA's
+        Entity.icon cached_property, which would serve the init-time
+        _attr_icon snapshot forever."""
+        return self._sensor_attributes.get(CONF_ICON)
 
     def get_attr_native_value(self):
         """Return the state of the sensor using a processing pipeline.

@@ -375,11 +375,13 @@ def test_icon_sign_branches(value, expected):
 
 def test_icon_mutates_attributes_in_place():
     """The processor returns the same context and mutates the same attrs
-    dict. FINDING F2 (report-only, proposal 008): at entity level this
-    never surfaces — EchonetSensor snapshots _attr_icon once at init
-    (sensor.py:459) and nothing re-reads it, so the dynamic icon is dead
-    code as wired (0x82/0xD3 configures the triplet with no static
-    CONF_ICON — const.py:865-871 — and always shows no icon)."""
+    dict. The processor-level contract is unchanged by 018: IconProcessor
+    still mutates the dict it is given. What changed is the entity side —
+    pre-018 the mutation never surfaced (EchonetSensor snapshotted
+    _attr_icon once at init and nothing re-read it, so the dynamic icon
+    was dead code as wired); 018 copies the attrs dict per entity and
+    adds an icon property that re-reads it, so the mutation now reaches
+    the entity (pinned by tests/test_sensor_icon_entity.py G1/G2)."""
     attrs = dict(_ICON_ATTRS)
     ctx = _context(-5, -5, attrs)
     out = IconProcessor().process(ctx)
