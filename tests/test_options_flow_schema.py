@@ -14,9 +14,10 @@ Harness notes (honest seams, per the 004/008 precedent):
   imports so ``vol.Invalid`` resolves to the patched class — a stale
   binding will not catch the raised ``probatio.error.MultipleInvalid``
   (verified while drafting 013 rev 2).
-- F6 (multi-instance ``ha_ui_swing`` default/options mix, 013 §4) is
-  deliberately NOT pinned: it blocks the options UI, it is a defect to
-  fix in a later proposal, and pinning it would enshrine the dead-end.
+- F6 (multi-instance ``ha_ui_swing`` default/options mix, 013 §4) was
+  deliberately NOT pinned in 013 (a UI-blocking defect is not a contract
+  to enshrine); it is now spec'd and fixed by proposal 017 — the R1-R6
+  tests below pin the **fixed** contract.
 """
 
 from types import SimpleNamespace
@@ -409,3 +410,151 @@ async def test_t6_no_instances_still_shows_misc_form():
     assert captured["kind"] == "form"
     fields = _fields(captured["data_schema"])
     assert set(fields) == MISC_FIELD_NAMES
+
+
+# --- Proposal 017: multi-instance ha_ui_swing (013 F6) ---------------------
+#
+# The option is per entry but applied to every HVAC entity, so the allowed
+# choices are the INTERSECTION of the per-instance lists (017 §2) and the
+# default is clamped to those choices. cv.multi_select returns the
+# validator callable (013 rev 3), so the allowed set is probed
+# behaviourally.
+
+
+# Choices of one [A3, A4] instance after the pop-list (T1's set minus the
+# horizontal keys), and of one [A3]-only instance (T2b's swing keys minus
+# auto-*): the two lists intersect in 'vert' only.
+_A3A4_KEYS = {
+    "vert",
+    "upper",
+    "upper-central",
+    "central",
+    "lower-central",
+    "lower",
+}
+_A3_KEYS = {"not-used", "vert", "horiz", "vert-horiz"}
+_OUTSIDE_INTERSECTION = (_A3A4_KEYS | _A3_KEYS) - {"vert"}
+
+
+def _assert_swing_field(fields, allowed):
+    """Shared probes: default ⊆ allowed; every allowed key validates and
+    every other known key is rejected (behavioural membership check)."""
+    validator = fields["ha_ui_swing"].validator
+    assert set(fields["ha_ui_swing"].default) <= allowed
+    for value in allowed:
+        validator([value])
+    for value in _OUTSIDE_INTERSECTION - allowed:
+        with pytest.raises(vol.Invalid):
+            validator([value])
+
+
+@pytest.mark.asyncio
+async def test_r1_multi_instance_swing_intersection():
+    """017 R1: instances [A3, A4] then [A3], options={} — the form's own
+    default must validate (pre-fix: dict.update kept instance 1's default
+    and instance 2's validator, so schema({}) raised and the user could
+    not save). Allowed choices are the intersection: {'vert'} only."""
+    instances = [
+        _instance(HVAC, [ENL_SWING_MODE, ENL_AIR_VERT]),
+        _instance(HVAC, [ENL_SWING_MODE], number=2),
+    ]
+    entry = _make_entry(instances)
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    schema = captured["data_schema"]
+    fields = _fields(schema)
+
+    defaults = schema({})  # must not raise
+    assert defaults["ha_ui_swing"] == ["vert"]
+    _assert_swing_field(fields, {"vert"})
+
+
+@pytest.mark.asyncio
+async def test_r2_multi_instance_swing_order_swapped():
+    """017 R2: same instances in the opposite order — the failure is
+    order-independent (017 §1), so the fixed contract must be too."""
+    instances = [
+        _instance(HVAC, [ENL_SWING_MODE]),
+        _instance(HVAC, [ENL_SWING_MODE, ENL_AIR_VERT], number=2),
+    ]
+    entry = _make_entry(instances)
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    schema = captured["data_schema"]
+    fields = _fields(schema)
+
+    defaults = schema({})  # must not raise
+    assert defaults["ha_ui_swing"] == ["vert"]
+    _assert_swing_field(fields, {"vert"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [
+        (["vert", "bogus"], ["vert"]),  # stale key clamped away (017 D2)
+        (["bogus"], []),  # clamps to empty, stays empty (017 D2)
+    ],
+)
+async def test_r3_stale_saved_keys_clamped(saved, expected):
+    """017 R3: single instance, a saved ha_ui_swing containing a key no
+    longer offered — pre-fix the default dead-ended the form even with
+    one instance; post-fix the default is clamped to the allowed keys."""
+    entry = _make_entry(
+        [_instance(HVAC, [ENL_SWING_MODE, ENL_AIR_VERT])],
+        options={"ha_ui_swing": saved},
+    )
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    schema = captured["data_schema"]
+    fields = _fields(schema)
+
+    defaults = schema({})  # must not raise
+    assert fields["ha_ui_swing"].default == expected
+    assert defaults["ha_ui_swing"] == expected
+
+
+@pytest.mark.asyncio
+async def test_r4_disjoint_instances_omit_field():
+    """017 R4: an 0xA1-only and an 0xA4-only instance share no choices —
+    the intersection is empty, so ha_ui_swing is not offered at all
+    (climate derives each device's own list when the option is unset)."""
+    instances = [
+        _instance(HVAC, [ENL_AUTO_DIRECTION]),
+        _instance(HVAC, [ENL_AIR_VERT], number=2),
+    ]
+    entry = _make_entry(instances)
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    fields = _fields(captured["data_schema"])
+
+    assert "ha_ui_swing" not in fields
+
+
+@pytest.mark.asyncio
+async def test_r5_explicit_empty_saved_stays_empty():
+    """017 R5 (guard): an explicitly saved [] is a list — it stays [],
+    it does not fall back to all allowed keys."""
+    entry = _make_entry(
+        [_instance(HVAC, HVAC_SETMAP_FULL)],
+        options={"ha_ui_swing": []},
+    )
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    schema = captured["data_schema"]
+    fields = _fields(schema)
+
+    assert fields["ha_ui_swing"].default == []
+    assert schema({})["ha_ui_swing"] == []
+
+
+@pytest.mark.asyncio
+async def test_r6_instance_without_swing_does_not_constrain():
+    """017 R6 (guard): one instance carries no swing opcodes at all —
+    it must not constrain the intersection; the field equals the other
+    instance's single-instance field."""
+    instances = [
+        _instance(HVAC, [ENL_FANSPEED]),
+        _instance(HVAC, [ENL_SWING_MODE, ENL_AIR_VERT], number=2),
+    ]
+    entry = _make_entry(instances)
+    captured, _ = await _run_step(OptionsFlowHandler(entry))
+    fields = _fields(captured["data_schema"])
+
+    assert set(fields["ha_ui_swing"].default) == _A3A4_KEYS
+    _assert_swing_field(fields, _A3A4_KEYS)
