@@ -1,16 +1,22 @@
 # Proposal 017: Options flow — multi-instance `ha_ui_swing` fix (013 F6)
 
-> **Status:** Approved
+> **Status:** Implemented — via PR #308 (merge `af9edb4`): test-first
+> implementation after approval on master (`4e33e01`); review rounds 1-2
+> (index row added — it was missed at approval; R6 consumer verification
+> via the `SWING_MODE` feature gate; R3 scalar-guard case + mutation (c);
+> R7 submit-path pin; inline Appendix A repro; §5 refresh). Review
+> verdict: approved. Gates: 457 passed / 1 skipped; CI green (test job
+> 3m10s); black, flake8, compileall clean.
 > **Created:** 2026-12-18 · **Rev 2:** 2026-12-18 (D1/D2 decided by the
 > maintainer, §6) · **Baseline:** master `b15c4bf` (the tracker's
 > baseline; line refs below were checked against that tree)
-> **Source:** [013](archive/013-options-flow-schema-tests.md) §4 F6 —
+> **Source:** [013](013-options-flow-schema-tests.md) §4 F6 —
 > recorded report-only, deliberately unpinned, and named the "directed first
 > fix-proposal candidate" by the 013/015 reviews. Tracker key `013-F6`
-> ([outstanding-tasks](../outstanding-tasks.md) §1).
-> **Related:** [016](archive/016-climate-finding-fixes.md) §3 — explicitly
+> ([outstanding-tasks](../../outstanding-tasks.md) §1).
+> **Related:** [016](016-climate-finding-fixes.md) §3 — explicitly
 > left F6 out (sibling option-plumbing bug, different layer: flow schema vs
-> startup consumption); [013](archive/013-options-flow-schema-tests.md) —
+> startup consumption); [013](013-options-flow-schema-tests.md) —
 > the harness this proposal reuses and the pins it must not break.
 
 ---
@@ -237,9 +243,9 @@ enshrine.
 - [x] `.venv/bin/black --check tests/ custom_components/` clean.
 - [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82` and
       `python -m compileall -q custom_components tests` clean.
-- [ ] On merge: 017 README row status → Implemented (the row itself was
-      added by this PR, review round) and close `013-F6` in
-      `docs/outstanding-tasks.md` (§1 → §5).
+- [x] On merge: 017 README row status → Implemented (done in the
+      post-merge docs commit, `af9edb4`'s follow-up) and `013-F6` closed
+      in `docs/outstanding-tasks.md` (§1 → §5).
 
 ## 6. Decisions
 

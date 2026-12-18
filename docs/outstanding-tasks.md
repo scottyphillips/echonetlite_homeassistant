@@ -27,24 +27,8 @@
 
 ## 1. Actionable open tasks
 
-Recommended order: **013-F6 → 008-F2 → cosmetic sweep** (the 005-D5
+Recommended order: **008-F2 → cosmetic sweep** (the 005-D5
 rename: optional, only alongside other work).
-
-### 013-F6 — multi-instance `ha_ui_swing` default/options mix
-
-The only item that blocks users today: they cannot save the options.
-
-- **Source:** [013](proposals/archive/013-options-flow-schema-tests.md) §4 F6;
-  designated "directed first fix-proposal candidate" by the 013/015 reviews;
-  explicitly **not** covered by 016 (sibling-but-different-layer, 016 §3).
-- **State:** two HVAC instances in one config entry both write the
-  `ha_ui_swing` key (`config_flow.py:511-524` at baseline `b15c4bf`; the
-  block is replaced by PR #308): the first instance's
-  default survives while the last instance's validator options win, so the
-  form's own defaults can fail validation and the user **cannot save the
-  options** without editing that field. Deliberately unpinned (a UI-blocking
-  defect is not a contract to enshrine).
-- **Action:** fix proposal (production change), test-first.
 
 ### 008-F2 — sensor icon never reaches the entity
 
@@ -225,6 +209,12 @@ re-discovering them:
 - **015 F1 / F3 / F4** — climate unknown-mode guard, startup scalar
   USER_OPTIONS coercion, horizontal-swing vertical fallback: **fixed via
   016** (PR #307, `6ef2e39`), test-first.
+- **013 F6** — multi-instance `ha_ui_swing` default/options mix (was the
+  only item blocking users today — they could not save the options):
+  **fixed via 017** (PR #308, `af9edb4`), test-first — intersection-
+  or-omit across instances + default clamp; review rounds added the R3
+  scalar guard (+ mutation demo), the R7 submit-path pin and the R6
+  consumer verification (`SWING_MODE` feature gate, climate.py:141-144).
 - **007 F1-F4** — dead `best_effort` docs, unreachable branches, MPC
   shrink formula, verification-timeout escape: **fixed via PR #291**
   (`57829f1`). (The residual upward-recovery trade-off is in §4 above.)
