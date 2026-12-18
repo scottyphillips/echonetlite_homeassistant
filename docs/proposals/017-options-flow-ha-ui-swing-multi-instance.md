@@ -190,15 +190,25 @@ enshrine.
 
 ## 5. Validation checklist (implementation PR)
 
-- [ ] R1-R4 shown red on master `b15c4bf` with the real pytest output
-      pasted, then green after the fix.
-- [ ] `.venv/bin/python -m pytest tests/test_options_flow_schema.py -v`
-      green; full suite (`.venv/bin/python -m pytest tests -q`) green.
-- [ ] Mutation demo (013 §7 precedent): (a) replace the intersection with
-      `first` only → R1 red; (b) drop the default clamp → R3 red; both
-      reverted (`git diff` clean).
-- [ ] `.venv/bin/black --check tests/ custom_components/` clean.
-- [ ] `flake8 custom_components tests --count --select=E9,F63,F7,F82` and
+- [x] R1-R4 shown red on master `b15c4bf` with the real pytest output
+      pasted (PR description; the branch head `4e33e01` carries no
+      code drift from `b15c4bf` — `git diff b15c4bf..4e33e01 --
+      custom_components tests` is empty), then green after the fix.
+      Red on master: R1 `MultipleInvalid: upper is not a valid option
+      at 'ha_ui_swing'`, R2 `not-used is not a valid option`, R3
+      (both params) `bogus is not a valid option`, R4 field present —
+      5 failed / 2 passed (R5/R6 green guards).
+- [x] `.venv/bin/python -m pytest tests/test_options_flow_schema.py -v`
+      green (21 passed — T1-T6 + T2b/T5b unchanged, R1-R6 green); full
+      suite (`.venv/bin/python -m pytest tests -q`) green — 455 passed
+      / 1 skipped (016 baseline 448 + 7 new).
+- [x] Mutation demo (013 §7 precedent): (a) replace the intersection with
+      `first` only → R1 red (`['vert','upp'...] == ['vert']` assertion;
+      R2 red symmetrically); (b) drop the default clamp → R3 red
+      (both params, `bogus is not a valid option`); both reverted
+      (`git diff` clean, module 21/21 green again).
+- [x] `.venv/bin/black --check tests/ custom_components/` clean.
+- [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82` and
       `python -m compileall -q custom_components tests` clean.
 - [ ] On merge: add row 017 to `docs/proposals/README.md` and close
       `013-F6` in `docs/outstanding-tasks.md` (§1 → §5).
