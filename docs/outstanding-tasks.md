@@ -10,7 +10,24 @@
 > round incorporated: 008-F2 sharing paths corrected, contamination scope
 > and fix-shape details added, impact line reworded to the named const.py
 > entries, platform count fixed, WTY2001 moved to §2, sweep members and
-> the rename given stable keys, §2 heading reworded.
+> the rename given stable keys, §2 heading reworded. **Rev 4:** 2026-12-18,
+> issue #258 teardown recorded: 258-C (§4, latent upstream gaps), 258-D (§2,
+> isolation decision), 258-E (§3, ESS Wire-profile candidate) added.
+> Parts A/B of #258 verified fixed at master (`2415dec` crash fix in 4.0.3;
+> Release R rev.4 tables in pychonet 2.8.3) — details in the issue comment.
+> **Rev 5:** 2026-12-18, issue #280 triage recorded: 280-A (§1, accepted
+> light brightness/ON suppression option — proposal deliberately deferred
+> by the maintainer), 280-B (§4, report-only dead fallback branch in
+> `light.py`); triage comment posted on the issue. **Rev 6:** 2026-12-18,
+> PR #309 review round: 258-C re-run against the pychonet 2.8.3 wheel —
+> the reviewer's reproduction held: the four ESS classes carry no F-range
+> EPC names at all, so the entry's framing and source are corrected.
+> Rebased onto master (`aaa11c4`, 017 merged + 4.0.10 released): 013-F6
+> now closed in §1 by master's edit; the rev-4 cross-ref on the 4.0.10
+> release bullet dropped as moot (release published, bullet closed).
+> Review round 2: the bullet's tag attribution corrected — tag `4.0.10`
+> sits at `cefc03e`, the post-merge docs commit; the 017 merge itself is
+> `af9edb4` (the README row, the archived 017 and §5 already agree).
 > Item keys are **source-based and stable** (e.g. `013-F6`); the rev 1/2
 > T-numbers are void. **Baseline:** master `b15c4bf` — counts and line refs
 > drift; re-verify before acting.
@@ -115,10 +132,55 @@ All verified still present at baseline:
   deprecation is being fixed. Low value in maintenance mode — do it only
   alongside other work.
 
+### 280-A — light: option to suppress the ON command when setting brightness (issue #280)
+
+Accepted at triage (2026-12-18, comment posted on the issue); **proposal
+deliberately deferred by the maintainer** — no spec drafted yet, no ETA.
+Do not implement before the spec is approved.
+
+- **Source:** issue #280 (Panasonic Advance Link controller MKN7531):
+  `async_turn_on` sends ON (0x80) and brightness (0xB0) together; the
+  device mishandles the combination, brightness alone works. The
+  reporter's local workaround (drop `status: ENL_ON` from the states
+  dict) verifies consistent with the code — see below.
+- **Verified at triage (baseline `a1671ea`, pychonet 2.8.3):**
+  `light.py:221` unconditionally seeds `states = {"status": ENL_ON}`;
+  all four light classes the platform instantiates (0x02-0x90/0x91/0xA3,
+  0x01-0x3A) map to pychonet classes that define `setLightStates`
+  (pychonet factory `__init__.py:110,137-139`; e.g.
+  `GeneralLighting.py:136-149`), which bundles the truthy state keys
+  into one multi-EPC SET frame — the combined ON+brightness frame.
+  Dropping `status` yields a 0xB0-only frame (the reporter's fix).
+- **Fix shape (for the future spec):** a new entry-level boolean in
+  `MISC_OPTIONS` (default `False` — current behaviour; the
+  `force_polling` precedent), rendered by the existing MISC loop
+  (`config_flow.py:631-660`) and applied at startup (`connectors.py:355-357`)
+  and in `update_listener` (`__init__.py:489-493`) — zero new plumbing;
+  the light entity reads `self.coordinator._user_options` (the climate
+  access pattern). Brightness path only: colour-temp-only / effect-only
+  `turn_on` keeps sending 0x80, per the issue. Translation labels needed
+  (en/ja/pt).
+- **Limitations to record in the spec:** entry-level granularity — the
+  flag applies to every light instance in the config entry; per-device
+  granularity would need a new mechanism (cf. 017's multi-instance
+  lessons). Suppressing 0x80 from the off state relies on the device
+  powering on when 0xB0 is set — not ECHONET-guaranteed (the reporter's
+  device does) — hence default off.
+- **Test cost:** no Wire profile exists for any light class (existing:
+  Sharp 0x01-0x35, Rinnai 0x02-0x82, HVAC 0x01-0x30 — cf. 258-E); the
+  two SET-frame shapes (with/without 0x80) need a new GeneralLighting
+  profile. Production change → full proposal-first, test-first flow.
+- **Action (when picked up):** draft the proposal (next free ID at
+  drafting time), spec-first; the V2 alternative (suppress 0x80 only
+  when `is_on` is already True) was considered and set aside — the
+  issue asks for the plain reporter-tested behaviour; record that
+  rationale in the spec.
+
 ## 2. Pending maintainer decisions — decisions first; any fix follows the normal proposal flow
 
 - ~~**Publish the 4.0.10 tag and release**~~ — **Done 2026-12-18**: tag
-  `4.0.10` (`cefc03e`, the 017 merge) pushed and the GitHub release
+  `4.0.10` (at `cefc03e` — the post-merge docs commit recording 017; the
+  merge itself is `af9edb4`) pushed and the GitHub release
   published ("4.0.10 - pychonet 2.8.3, new device support and reliability
   fixes"); suite 457 passed / 1 skipped and the static gates green at the
   tagged commit. HACS/marketplace picks the version up from the tag. The
@@ -132,6 +194,16 @@ All verified still present at baseline:
   branch runs — dead behind the guard (verified still present at baseline).
   Decide whether the adapter's objects live under a different EOC or the
   guard should exempt it.
+- **258-D — per-instance setup failure isolation** (issue #258 suggestion;
+  decision first, then a fix proposal if warranted): a single bad instance
+  still aborts the whole config entry. `ECHONETConnector(...)`/`startup()`
+  sit outside any try (`__init__.py:331-332`), so an uncaught constructor
+  error — the class of failure behind #258's original `KeyError: 161` —
+  propagates out of `async_setup_entry`; timeout retries (×3) also fail the
+  *whole* entry (`:385-388`), and any `KeyError` is reported as "IP address
+  change" (`:394-397`). 014's two-pass design makes per-instance skipping
+  tractable, but isolate-vs-fail-fast changes setup semantics (partial
+  setup) — a decision before any spec.
 - **Cosmetic-sweep fast track** — whether the sweep may skip the full spec
   (see its process note above).
 
@@ -149,6 +221,15 @@ All verified still present at baseline:
   raises on unexpected EPCs; 015 §5).
 - **Legacy-config merge coverage** — `__init__.py:266-276` (pre-3.6.0
   entries without `uidi`) is deliberately uncovered (014 §8).
+- **258-E — ESS device Wire profiles from issue #258 data** — the reporter
+  supplied full GET/SET/INF maps for the Nichicon tribrid classes 0x02-0x7D
+  (storage battery), 0x02-0x79 (home solar), 0x02-0x7E (EV
+  charger/discharger) and 0x02-0xA5 (multiple-input PCS), plus 0x01-0x30,
+  0x02-0x6B and 0x05-0xFF, and offered raw EDT dumps (issue thread). No
+  Wire profile exists for any ESS class (existing: Sharp 0x01-0x35, Rinnai
+  0x02-0x82, HVAC 0x01-0x30); a 0x02-0x7E discharger profile would guard
+  the class end-to-end. Tests-only — fast-track per AGENTS.md. Candidate
+  follow-up; the data lives in the issue thread.
 
 ## 4. Record-only findings (no action proposed)
 
@@ -196,6 +277,40 @@ re-discovering them:
   decodes it, note the 4-byte shape.
 - **001** — no CI change for the test foundation: static-only CI remains
   the maintainer's decision.
+- **258-C — no F-range EPC names on the ESS classes (latent, upstream)** —
+  **rev 6 correction (PR #309 review round):** re-run against the
+  **pychonet 2.8.3 wheel** in `.venv` (the copy the suite runs against)
+  after the reviewer could not reproduce the rev-4 framing. The rev-4
+  wording ("0x02-0x7E still lacks 0xF5/0xF8" etc.) implied other F-range
+  names existed — they do not: `EPC_CODE` (`lib/epc.py`) and
+  `MRA_EPC_NAMES` (`lib/epc_mra.py`) carry **zero** 0xF0-0xFF keys for all
+  four classes (max keys: 0xEF for 0x7D/0x7E, 0xE9 for 0x79, 0xE8 for
+  0xA5); `EPC_SUPER` covers 0x80-0x9F only. Mirror divergence ruled out:
+  the four class files and both name-table files are byte-identical
+  between the wheel and the 012 local mirror (`2.8.3-5-gceb836d`; its
+  post-tag commits touch none of them). The rev-4 list was derived from
+  the #258 reporter's GET maps (2026-06-22 comment) — the F-range EPCs
+  the devices actually report: 0x02-0x7D
+  0xF0/0xF2/0xF4/0xF5/0xF8/0xF9/0xFA/0xFB/0xFC (nine); 0x02-0x7E 0xF5/0xF8;
+  0x02-0xA5 0xF5/0xF6; 0x02-0x79 none (hence "clean"). Not user-visible
+  today — entities are only created for EPCs in the update-flags list with
+  op-code entries (`sensor.py:267-296`), and the reporter saw no warnings
+  for these on 4.0.3 — but they would surface if entity support reaches
+  those EPCs, or via the debug-level polling log. Upstream pychonet data
+  gap, not integration code; the issue to file must say "no F-range names
+  at all" for these classes, with the reporter's list as the evidence of
+  what devices report.
+- **280-B — `light.py` `async_turn_on` fallback branch effectively dead**
+  (found during the #280 triage, baseline `a1671ea`): the
+  `on()` → `setBrightness()`/`setColorTemperature()` fallback
+  (`light.py:276-290`) is unreachable for platform-created light
+  entities — all four classes the platform instantiates define
+  `setLightStates`, so the `hasattr` dispatch at `:273` always takes the
+  first path. Within that branch, a NAK'd `on()` (`if result:`) would
+  also silently drop the brightness/colour commands. Report-only;
+  revisit if a future class without `setLightStates` reaches the
+  platform, or alongside 280-A's spec (the branch's fate is a spec
+  decision, not a silent cleanup).
 
 ## 5. Explicitly closed (do not re-open without new evidence)
 
