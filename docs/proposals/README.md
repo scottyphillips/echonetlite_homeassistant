@@ -13,7 +13,7 @@ Proposal IDs are stable and never reused. Status values:
 | `Implemented` | Merged — link the commit here |
 | `Rejected` | Not proceeding — record the rationale here |
 
-Completed (`Implemented`) proposals are kept in [`archive/`](archive/); the index below still lists every row, with completed ones linking to their archived file.
+Completed (`Implemented`) proposals are kept in [`archive/`](archive/); the index below still lists every row, with completed ones linking to their archived file. Cross-proposal open items (deferred findings, fix candidates, coverage gaps) are consolidated in [`docs/outstanding-tasks.md`](../outstanding-tasks.md) — a tracker, not a proposal; nothing there lands without its own approved proposal.
 
 ## Index
 
