@@ -216,20 +216,30 @@ enshrine.
       at 'ha_ui_swing'`, R2 `not-used is not a valid option`, R3
       (both params) `bogus is not a valid option`, R4 field present —
       5 failed / 2 passed (R5/R6 green guards).
+      Review-round additions, run against `4e33e01`'s `config_flow.py`:
+      the new R3 scalar case is **red on master too** — the raw scalar
+      survives as the default and the validator rejects it
+      (`MultipleInvalid: Not a list at 'ha_ui_swing'`); post-fix a
+      scalar is treated as unset → full default. R7 is a guard (the
+      submit path is unchanged by the fix) and **passes on master** —
+      no red run needed, per the convention.
 - [x] `.venv/bin/python -m pytest tests/test_options_flow_schema.py -v`
-      green (21 passed — T1-T6 + T2b/T5b unchanged, R1-R6 green); full
-      suite (`.venv/bin/python -m pytest tests -q`) green — 455 passed
-      / 1 skipped (016 baseline 448 + 7 new).
+      green (23 passed — T1-T6 + T2b/T5b unchanged, R1-R7 green); full
+      suite (`.venv/bin/python -m pytest tests -q`) green — 457 passed
+      / 1 skipped (016 baseline 448 + 9 new).
 - [x] Mutation demo (013 §7 precedent): (a) replace the intersection with
       `first` only → R1 red (`['vert','upp'...] == ['vert']` assertion;
       R2 red symmetrically); (b) drop the default clamp → R3 red
-      (both params, `bogus is not a valid option`); both reverted
-      (`git diff` clean, module 21/21 green again).
+      (both list params, `bogus is not a valid option`); (c) review
+      round: drop the `isinstance(saved, list)` guard (`saved is None`
+      instead) → R3 scalar case red (`[] == ['vert','upp'...]`); all
+      reverted (`git diff` clean, module 23/23 green again).
 - [x] `.venv/bin/black --check tests/ custom_components/` clean.
 - [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82` and
       `python -m compileall -q custom_components tests` clean.
-- [ ] On merge: add row 017 to `docs/proposals/README.md` and close
-      `013-F6` in `docs/outstanding-tasks.md` (§1 → §5).
+- [ ] On merge: 017 README row status → Implemented (the row itself was
+      added by this PR, review round) and close `013-F6` in
+      `docs/outstanding-tasks.md` (§1 → §5).
 
 ## 6. Decisions
 
