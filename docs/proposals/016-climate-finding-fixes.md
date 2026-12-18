@@ -171,16 +171,20 @@ and `_set_attrs`, and give `'off'` an explicit branch in
   silent `'off'` acceptance elsewhere is meant to solve. Add an
   `elif mode == "off"` branch returning `HVACAction.OFF` (the natural
   mapping) before the unknown branch. Unknown values still warn
-  (once per value) and return IDLE.
+  (once per decoded string) and return IDLE.
 - Logging policy: `hvac_mode` is read on every state write, so a
   device persistently reporting an unknown byte would log a warning on
-  every poll. Warn **once per distinct unknown value**, then log at
-  debug. The seen-set lives on the entity instance and is shared by
-  the `hvac_mode` guard and `hvac_action`'s unknown branch
-  (`climate.py:231-233`), so a persistently unknown byte produces at
-  most one warning per value per entity — `hvac_action`'s warning is
-  brought in line with the same policy (its IDLE return for unknown
-  values unchanged; `'off'` now takes its own silent branch above).
+  every poll. Warn **once per distinct unknown decoded string**, then
+  log at debug (review round 1 follow-up 2: pychonet's fallback maps
+  every unknown byte to the same `'Invalid setting'` string and the raw
+  byte is not reachable from the entity, so the seen set is keyed on
+  the decode, not the byte). The seen-set lives on the entity instance
+  and is shared by the `hvac_mode` guard and `hvac_action`'s unknown
+  branch (`climate.py:231-233`), so a persistently unknown byte produces
+  at most one warning per decoded string per entity — `hvac_action`'s
+  warning is brought in line with the same policy (its IDLE return for
+  unknown values unchanged; `'off'` now takes its own silent branch
+  above).
   Implementation note: the seen-set is initialised in
   `EchonetClimate.__init__` next to `_last_mode` (`climate.py:149`) —
   the properties can be read before any lazy init would run.
@@ -325,3 +329,48 @@ F3 PR. (Maintainer may override — if the order changes, only §4's
 
 On merge: flip this row to Implemented, and add the pointer to 005's
 rev-5 paragraph (findings "directed fix-proposal candidates" → 016).
+
+## 7. Review round 1 (PR #307)
+
+Reviewer verdict: mergeable, nothing blocking; five follow-ups, all
+resolved on the implementation branch in a single review-round commit:
+
+1. **Absent decode (`None`).** Status ON with `data.get(ENL_HVAC_MODE)`
+   `None` (0xB0 not in getmap, or read before the first poll) fell into
+   the unknown branch — a spurious "Unknown HVAC mode None" warning.
+   Now an explicit guard in `hvac_mode` returns `HVACMode.OFF` silently,
+   with a parallel silent `HVACAction.IDLE` branch in `hvac_action` (the
+   shared seen-set would otherwise still warn from that property).
+   Pinned by `test_f1_review_absent_mode_decode_is_silent` (T4's pop
+   trick for the absent-data shape; red pre-fix on the warning
+   assertion).
+2. **Warn-once is per decoded string, not per byte.** The raw EPC byte
+   is not reachable from the entity — coordinator data holds decoded
+   strings and pychonet keeps no raw per-EPC cache — so the seen set
+   stays keyed on the decode and the wording is corrected throughout
+   (§2, the `climate.py` comments, the README row, test docstrings).
+   The flipped pin now also reads a second distinct unknown byte
+   (0x51): the same `'Invalid setting'` string, already seen, demoted
+   to debug — documenting the consequence explicitly.
+3. **OFF-mode / IDLE-action on an unknown byte is deliberate.** The two
+   properties have different type contracts: `hvac_mode` must return an
+   `HVACMode` and IDLE is not one (§2: OFF is the only universally
+   available member), while `hvac_action`'s OFF stays reserved for
+   status-OFF and the `'off'` decode — mapping an unrepresentable mode
+   to OFF would conflate a decode gap with a real off state. Documented
+   in both branches and the flipped pin; the asserted pairing is kept.
+4. **`_set_attrs` cleanup**: the leading `mode and` was redundant
+   (`""` is not in `_HVAC_MODE_VALUES`, and `None` fails membership
+   too). Removed; black collapses the condition.
+5. **Release notes** added to the PR description: F1 — a device that is
+   ON with an unknown mode byte now reports OFF (behaviour change);
+   F4 — users with `ha_ui_swing` set and `swing_horiz` unset see the
+   horizontal list change from the leaked vertical positions to the
+   full `AIRFLOW_HORIZ` defaults (intended fix, user-visible). The F3
+   red-pin distinction is kept in the PR text:
+   `test_f3_startup_unknown_scalar_coerces_to_false` passes pre-fix by
+   design (it pins the preserved fallback for unknown scalars); the
+   demonstrated red pins are the startup as_idle-survival test, the T3
+   flip, as_off e2e, the listener bogus pin, and demo (a). Timestamp
+   cosmetic checked: the branch commits are 2026-12-18 +1100, matching
+   §4 — no doc change needed.

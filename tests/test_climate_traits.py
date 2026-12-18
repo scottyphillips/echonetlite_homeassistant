@@ -329,12 +329,15 @@ async def test_finding_unknown_mode_byte(wire, make_connector, caplog):
     DICT_41_MODES decodes to pychonet's _int fallback string
     'Invalid setting' (epc_functions.py:108). hvac_mode now guards its
     return against the HVACMode enum values: an unknown value warns
-    once per value and reports OFF (the safe mapping — the user can
-    re-assert a known mode). hvac_action shares the warn-once seen-set,
-    so one unknown value yields at most ONE warning across both
-    properties — a second read of the same value logs at debug.
-    _last_mode keeps the last valid mode: the _set_attrs membership
-    guard skips the raw string."""
+    once per DECODED STRING and reports OFF (the safe mapping — the
+    user can re-assert a known mode). hvac_action shares the warn-once
+    seen-set, so one unknown string yields at most ONE warning across
+    both properties — a second read of the same string logs at debug.
+    The OFF-mode/IDLE-action pairing is deliberate (review round 1
+    follow-up 3): hvac_mode must return an HVACMode and IDLE is not
+    one, while hvac_action's OFF stays reserved for status-OFF and the
+    'off' decode. _last_mode keeps the last valid mode: the _set_attrs
+    membership guard skips the raw string."""
     connector, entity = await make_climate(make_connector)
     wire.mode = 0x43  # heat — the last valid mode before the unknown byte
     await refresh(connector)
@@ -353,8 +356,41 @@ async def test_finding_unknown_mode_byte(wire, make_connector, caplog):
     assert entity.hvac_mode == HVACMode.OFF
     assert entity.hvac_action == HVACAction.IDLE
     assert len(_climate_warnings(caplog)) == 1
+    # Warn-once is keyed on the DECODED STRING, not the byte: pychonet's
+    # fallback returns 'Invalid setting' for every unknown byte
+    # (epc_functions.py:108) and the raw byte is not reachable from the
+    # entity, so a second distinct unknown byte is the same string —
+    # already seen — and logs at debug (review round 1 follow-up 2).
+    wire.mode = 0x51  # another unknown byte, same decode
+    await refresh(connector)
+    assert connector.data[0xB0] == "Invalid setting"
+    assert entity.hvac_mode == HVACMode.OFF
+    assert len(_climate_warnings(caplog)) == 1  # demoted to debug
     entity._set_attrs()
     assert entity._last_mode == HVACMode.HEAT  # guard skipped the raw string
+
+
+async def test_f1_review_absent_mode_decode_is_silent(wire, make_connector, caplog):
+    """016 review round 1 follow-up 1: status ON but no 0xB0 decode —
+    0xB0 not in getmap, or read before the first poll — data.get returns
+    None. Absence of data is not an unknown mode: hvac_mode returns OFF
+    and hvac_action IDLE, both silently (no 'Unknown HVAC mode None'
+    warning, not even a debug line). The pop mirrors T4's 0xBB trick —
+    the Wire profile always answers 0xB0, so dropping the key is the
+    only honest way to reach the absent-data shape offline."""
+    connector, entity = await make_climate(make_connector)
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+
+    connector.data.pop(ENL_HVAC_MODE)
+
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.hvac_action == HVACAction.IDLE
+    assert _climate_warnings(caplog) == []
+    assert not [
+        r
+        for r in caplog.records
+        if r.name == LOGGER and "Unknown HVAC mode" in r.getMessage()
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -155,10 +155,13 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         self._attr_preset_modes = DEFAULT_PRESET_MODES
 
         self._last_mode = HVACMode.OFF
-        # 016 F1: warn-once-per-value seen set for unknown 0xB0 decodes,
-        # shared by the hvac_mode guard and hvac_action's unknown branch.
-        # Initialised here because the properties can be read before any
-        # lazy init would run (016 §2 implementation note).
+        # 016 F1: warn-once-per-decoded-string seen set for unknown 0xB0
+        # decodes, shared by the hvac_mode guard and hvac_action's unknown
+        # branch. Pychonet maps every unknown byte to the same 'Invalid
+        # setting' string and the raw byte is not reachable from the
+        # entity, so the key is the decode, not the byte (review round 1
+        # follow-up 2). Initialised here because the properties can be
+        # read before any lazy init would run (016 §2 implementation note).
         self._warned_unknown_modes: set = set()
 
         self._attr_available = True
@@ -200,6 +203,13 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         if self.coordinator.data[ENL_STATUS] != DATA_STATE_ON:
             return HVACMode.OFF
 
+        if _val is None:
+            # 016 review round 1: no decode available (0xB0 not in getmap,
+            # or read before the first poll). Absence of data is not an
+            # unknown mode — return OFF silently, no warning. hvac_action
+            # carries the parallel silent IDLE branch.
+            return HVACMode.OFF
+
         if _val == "auto":
             return HVACMode.HEAT_COOL
         elif _val == "other":
@@ -216,7 +226,13 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
             # 'Invalid setting') that a HVACMode-typed property must not
             # yield. OFF is the safe mapping: hvac_modes must contain the
             # return value, and OFF is the only universally available
-            # member. Warn once per distinct value, then debug (016 §2).
+            # member. Warn once per distinct DECODED STRING, then debug
+            # (016 §2) — the raw byte is not reachable from the entity, so
+            # the seen set is keyed on the decode. The OFF-mode/IDLE-action
+            # pairing for an unknown byte is deliberate (review round 1
+            # follow-up 3): hvac_action's OFF stays reserved for status-OFF
+            # and the 'off' decode, so mapping an unrepresentable mode to
+            # OFF would conflate a decode gap with a real off state.
             if _val in self._warned_unknown_modes:
                 _LOGGER.debug(f"Unknown HVAC mode {_val}")
             else:
@@ -258,9 +274,16 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
             # 016 F1: 'off' (0xB0 = 0xFF) is a legitimate decode — map it
             # to OFF silently instead of the unknown branch's warning.
             return HVACAction.OFF
+        elif mode is None:
+            # 016 review round 1: no decode available — not an unknown
+            # mode, so no warning. hvac_mode's silent OFF above is the
+            # parallel branch for the same absent-data gap.
+            return HVACAction.IDLE
         else:
             # Unknown value: IDLE return unchanged; warn once per distinct
-            # value via the shared seen set (016 §2), then debug.
+            # DECODED STRING via the shared seen set (016 §2), then debug.
+            # The OFF-mode/IDLE-action pairing is deliberate — see
+            # hvac_mode's unknown branch for the reasoning.
             if mode in self._warned_unknown_modes:
                 _LOGGER.debug(f"Unknown HVAC mode {mode}")
             else:
@@ -360,11 +383,7 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
             # HVACMode values; 'off' joins the exclusion list — it is not
             # a running mode, and recording it would make as_idle return
             # OFF instead of the last running mode (016 §2).
-            if (
-                mode
-                and mode in _HVAC_MODE_VALUES
-                and mode not in ("auto", "other", "off")
-            ):
+            if mode in _HVAC_MODE_VALUES and mode not in ("auto", "other", "off"):
                 self._last_mode = mode
 
     async def async_set_fan_mode(self, fan_mode):
