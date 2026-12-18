@@ -12,14 +12,14 @@
 > rev 2.
 > **Created:** 2026-12-18 · **Rev 2:** 2026-12-18 (PR #305 review
 > round) · **Baseline:** master `66b4bfe` (post-014)
-> **Source:** [005](005-setup-config-flow-platform-coverage.md) D5 — the
+> **Source:** [005](../005-setup-config-flow-platform-coverage.md) D5 — the
 > last direction-level area, scoped last by 005 rev 2 ("D5 — climate
 > last: the biggest job").
-> **Related:** [008](archive/008-sensor-value-pipeline-tests.md) /
-> [010](archive/010-deprecated-climate-members.md) — the existing climate
+> **Related:** [008](008-sensor-value-pipeline-tests.md) /
+> [010](010-deprecated-climate-members.md) — the existing climate
 > pins this spec deliberately does not duplicate;
-> [013](archive/013-options-flow-schema-tests.md) — F6's option-plumbing
-> territory (F3 below is its sibling); [014](archive/014-setup-and-discovery-tests.md)
+> [013](013-options-flow-schema-tests.md) — F6's option-plumbing
+> territory (F3 below is its sibling); [014](014-setup-and-discovery-tests.md)
 > — the combined spec+tests PR precedent; `tests/helpers.py` — the Wire
 > profile infrastructure this spec extends with the first HVAC family.
 
