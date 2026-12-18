@@ -1,14 +1,17 @@
 # Proposal 018: Sensor dynamic icon fix (008-F2)
 
-> **Status:** Approved — via PR #311 (merge `da85be6`): spec-only after
-> review rounds 1-2 (six points + three nits, all incorporated).
-> Implementation queued, test-first G1 → G2/G2b → G3 with the
-> red-before-fix runs shown in the PR; §6 gates include the G2b harness
-> declaration and the post-fix repro demo.
+> **Status:** Implemented — via PR #312: test-first implementation after
+> approval on master (`406e937`, spec PR #311 `da85be6`); review round 1
+> (2026-12-19): stale line refs dropped from the new code comment
+> (reviewer-directed), stale-icon persistence pinned (G3b sequence), G2b
+> HA-bump note added, bookkeeping flipped in-PR (this file, the README
+> row, tracker 008-F2 §1 → §5). Verdict: approve once the two blocking
+> items are fixed — both fixed in this PR. Gates: 465 passed / 1 skipped;
+> black, flake8, compileall clean.
 > **Created:** 2026-12-18
-> **Source:** [outstanding-tasks](../outstanding-tasks.md) §1 (008-F2,
+> **Source:** [outstanding-tasks](../../outstanding-tasks.md) §1 (008-F2,
 > trace completed rev 2/3), originating from
-> [008](archive/008-sensor-value-pipeline-tests.md) §4 F2 ("review confirmed,
+> [008](008-sensor-value-pipeline-tests.md) §4 F2 ("review confirmed,
 > separate fix later").
 > **Baseline:** master `aaa11c4` (4.0.10 released — the first release after
 > the held-publish decision closed).
@@ -244,6 +247,8 @@ Mutation demos for the implementation PR:
   re-reading the dict → G1/G2 icon assertions go red (triplet serves
   the init-time `None`, solar the static outline) — pins the re-read
   semantics specifically, not just the property's existence.
+  (Actual: `AttributeError` — `_attr_icon` is never assigned after the
+  §5 removal, so every icon read raises; details in §6.)
 
 ## 5. Production change summary
 
@@ -268,30 +273,69 @@ No other production file changes. No const.py changes.
 
 ## 6. Validation checklist
 
-- [ ] G1 (+ G2, G2b) written and run **red** on master before the fix
-      (command shown in the PR).
-- [ ] Fix landed; G1–G3 + G2b green; G4 docstring reworded; suite green
+- [x] G1 (+ G2, G2b) written and run **red** on master before the fix
+      (command shown in the PR). — run at `406e937` + the tests-only
+      commit: 3 failed / 4 passed — G1 `None == arrow-up`, G2/G2b
+      `outline == filled`; G3 4/4 green by design (no-data paths must
+      not change). Re-run at review round 1 against the 8-test file
+      (G3b added): 4 failed / 4 passed — the same three snapshot
+      assertions plus G3b. Round-2 re-run (G1's guard moved ahead of
+      the icon assertions): 4 failed / 4 passed — G1 via the guard
+      (`assert 'icon' not in {...}`, contaminated to the last writer),
+      G2/G2b `outline == filled`, G3b `None == arrow-up`.
+- [x] Fix landed; G1–G3 + G2b green; G4 docstring reworded; suite green
       (`.venv/bin/python -m pytest tests -q`; baseline 457 passed /
-      1 skipped at `aaa11c4` — re-count at merge).
-- [ ] Mutation demos (a)/(b)/(c) red, then reverted (`git diff` clean).
-- [ ] G2b harness declared in the PR (round-2 nit): which path was used
+      1 skipped at `aaa11c4` — re-count at merge). — 465 passed /
+      1 skipped; the `tests/` diff `aaa11c4..406e937` is empty, so the
+      branch-point count equals the baseline and the +8 are exactly the
+      new guards (G1/G2/G2b/G3×4/G3b).
+- [x] Mutation demos (a)/(b)/(c) red, then reverted (`git diff` clean).
+      — Re-run verbatim at review rounds 1-2 against the 8-test file
+      (G3b added; G1 guard-first from round 2): (a) drop the copy:
+      1 red — G1 via the guard (`assert 'icon' not in {...}`: B's
+      last-write leaked into the shared dict); the round-2 reorder
+      moved the guard ahead of the icon assertions so this is the
+      failure (a) now hits (round-1 order: the icon assertions failed
+      first — `'mdi:battery-arrow-down' == 'mdi:battery-arrow-up'` —
+      guard unreached). (b) disable the property: 6 red — G1/G2/G3b
+      `None == expected`, G2b `KeyError: 'icon'`, G3-solar ×2
+      `None != static` (Entity.icon falls back to None: entity.py:899-
+      906 — no `_attr_icon`, no entity_description); G3-triplet ×2
+      stay green (`None == None`). (c) serve `_attr_icon` from the
+      property: every icon read raises `AttributeError` — all 8 red;
+      `_attr_icon` is annotation-only (entity.py:629) and no value
+      materialises on Python 3.14.10, so it never "returns None"; the
+      stronger variant (re-add the `:490` assignment, property serves
+      it): 4 red — G1/G2/G2b/G3b clean assertion reds, G3×4 green.
+- [x] G2b harness declared in the PR (round-2 nit): which path was used
       — `async_write_ha_state()` or the `_async_calculate_state()`
-      fallback — and why.
-- [ ] Post-fix repro demonstration for reviewers (round-2 nit): the §3
+      fallback — and why. — `async_write_ha_state()` path; deviations
+      (DATA_INTEGRATIONS seed, `_attr_translation_key` cleared) declared
+      in the test docstring and the PR.
+- [x] Post-fix repro demonstration for reviewers (round-2 nit): the §3
       scenario re-run against the fixed code — `shared` carries no
       `CONF_ICON` (G1 green) and the two entities serve their own icons
       (arrow-up / arrow-down); the baseline last-writer-wins outcome is
-      visibly gone.
-- [ ] `.venv/bin/black --check tests/ custom_components/` clean.
-- [ ] `flake8 custom_components tests --count --select=E9,F63,F7,F82`
+      visibly gone. — G1 is the §3 scenario at entity level; the
+      red-pre-fix and green-post-fix outputs are both in the PR.
+- [x] `.venv/bin/black --check tests/ custom_components/` clean.
+- [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82`
       and `python -m compileall -q custom_components tests` clean.
-- [ ] `git diff --stat` touches `custom_components/echonetlite/sensor.py`,
-      `tests/`, `docs/` only.
-- [ ] On merge: outstanding-tasks §1 008-F2 item moves to §5 (closed),
+- [x] `git diff --stat` touches `custom_components/echonetlite/sensor.py`,
+      `tests/`, `docs/` only. — verified at round 2 against `406e937`:
+      `sensor.py`, `tests/test_sensor_icon_entity.py` (new),
+      `tests/test_sensor_value_pipeline.py` (G4 docstring), the
+      archived proposal (+ rename), `docs/proposals/README.md`,
+      `docs/outstanding-tasks.md` — nothing else.
+- [x] On merge: outstanding-tasks §1 008-F2 item moves to §5 (closed),
       README row updated. Manifest bump to 4.0.11 — in this PR or at
       release time is the maintainer's call (012 precedent: bumped in
       the uplift PR; 4.0.10 tag is already published, so master now
-      runs ahead of the tag).
+      runs ahead of the tag). — Tracker §1 → §5 + README row +
+      proposal header flipped in-PR per the round-1 review direction
+      (`f755a02`); merge-sha backfill post-merge (`cefc03e`/`406e937`
+      precedent). Manifest bump remains deferred to merge/release —
+      maintainer's call.
 
 ## 7. Non-goals
 
