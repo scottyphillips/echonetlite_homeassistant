@@ -478,11 +478,10 @@ class EchonetSensor(EchonetEntity, SensorEntity):
 
         name = get_device_name(coordinator, config)
         self._op_code = epc_code
-        # Copy: the setup path passes module-level config dicts by reference
-        # (sensor.py:715, 785, 823) and IconProcessor mutates them on every
-        # update (sensor.py:226-230); a shared dict leaks one entity's
-        # sign-based icon into every other entity on the same op_code
-        # (018 §1, finding F2).
+        # Copy: the setup paths in async_setup_entry pass module-level
+        # config dicts by reference and IconProcessor mutates them on
+        # every update; a shared dict leaks one entity's sign-based icon
+        # into every other entity on the same op_code (018 §1, finding F2).
         self._sensor_attributes = dict(attributes)
         self._attr_unique_id = self._build_unique_id(self._op_code)
         self._device_name = name

@@ -1,11 +1,12 @@
 """Entity-level icon tests for proposal 018 (sensor dynamic icon fix).
 
 Sibling file to ``test_sensor_value_pipeline.py`` per 018 §4's harness
-note: that module is processor-only (sync, no fixtures), while G1/G2/G2b/G3
-need the entity harness — two real ``ECHONETConnector``s from the shared
-``make_connector`` fixture (``startup()`` awaited) and directly constructed
-``EchonetSensor``s. The 008 S4 processor pins stay in the pipeline file;
-the round-2 review's G4 only refreshes its F2 docstring there.
+note: that module is processor-only (sync, no fixtures), while G1/G2/G2b/
+G3/G3b need the entity harness — two real ``ECHONETConnector``s from the
+shared ``make_connector`` fixture (``startup()`` awaited) and directly
+constructed ``EchonetSensor``s. The 008 S4 processor pins stay in the
+pipeline file; the round-2 review's G4 only refreshes its F2 docstring
+there.
 
 Harness facts verified against homeassistant 2026.12.2:
 
@@ -138,7 +139,9 @@ async def test_g2b_same_write_icon_through_state_write(make_connector, fake_hass
     the ValueError lands inside ``__async_calculate_state``'s state
     computation (``SensorEntity.state`` → ``unit_of_measurement``), so
     the fallback path would hit it too. The translation/unit machinery
-    is orthogonal to the icon ordering being pinned.
+    is orthogonal to the icon ordering being pinned. Expect this
+    scaffolding to need adjusting on HA bumps — the write path's
+    platform/translation requirements are HA-version-specific.
     """
     attrs = dict(SOLAR_ATTRS)
     sensor, conn = await make_sensor(make_connector, attrs, 0xE0)
@@ -182,9 +185,9 @@ async def test_g3_no_data_passthrough(make_connector, op_code, inject, expected_
     """No new sign-based icon → value None, icon unchanged.
 
     Parametrized per the round-2 review: (i) op_code absent from
-    coordinator data (early return, sensor.py:533-534) and (ii) reading
-    present but ``None`` — the pipeline passes None through (Multiplier
-    and Normalization early-return on it) and ``IconProcessor`` skips it.
+    coordinator data (early return) and (ii) reading present but
+    ``None`` — the pipeline passes None through (Multiplier and
+    Normalization early-return on it) and ``IconProcessor`` skips it.
     """
     attrs = dict(POWER_TRIPLET if op_code == 0xD3 else SOLAR_ATTRS)
     sensor, conn = await make_sensor(make_connector, attrs, op_code)
@@ -193,3 +196,34 @@ async def test_g3_no_data_passthrough(make_connector, op_code, inject, expected_
 
     assert sensor.get_attr_native_value() is None
     assert sensor.icon == expected_icon
+
+
+# ---------------------------------------------------------------------------
+# G3b — stale-icon persistence (round-1 review suggestion)
+# ---------------------------------------------------------------------------
+
+
+async def test_g3b_sign_icon_persists_when_data_goes_away(make_connector):
+    """A sign-based icon persists after the data goes away (§2 deliberate
+    behaviour): ``IconProcessor`` skips None/non-numeric readings and the
+    absent-op_code early return never reaches it, so the dict keeps the
+    last written icon. Sequence: +5 → arrow-up; a None reading, then an
+    absent op_code — the value goes None both times but the icon stays
+    arrow-up. Without this, someone could 'fix' the persistence and no
+    test would fail. (Red pre-fix like G1: the first icon assertion
+    serves the init-time None snapshot.)
+    """
+    attrs = dict(POWER_TRIPLET)
+    sensor, conn = await make_sensor(make_connector, attrs, 0xD3)
+
+    conn.async_set_updated_data({0xD3: 5})
+    assert sensor.get_attr_native_value() == 5
+    assert sensor.icon == "mdi:battery-arrow-up"
+
+    conn.async_set_updated_data({0xD3: None})
+    assert sensor.get_attr_native_value() is None
+    assert sensor.icon == "mdi:battery-arrow-up"  # None skips IconProcessor
+
+    conn.async_set_updated_data({})
+    assert sensor.get_attr_native_value() is None
+    assert sensor.icon == "mdi:battery-arrow-up"  # early return, dict untouched
