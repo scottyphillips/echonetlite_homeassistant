@@ -84,19 +84,42 @@ processor change:
    first numeric update — the property then returns `None`, identical to
    today's init snapshot. For the solar entry the static icon shows until
    the first update flips it. A plain `@property` shadows the base
-   `cached_property` and is re-evaluated on every state write, so the
-   icon tracks the value on the next poll.
+   `cached_property` and is re-evaluated on every access. HA's
+   `__async_calculate_state` computes the state value
+   (`self._stringify_state` → `self.state` → `native_value` → pipeline)
+   **before** reading `self.icon` (HA 2026.12.2 `helpers/entity.py`
+   ~:1162 vs ~:1187), so the sign-based icon lands in the **same state
+   write** as the value — pinned by G2b (§4).
 
 Considered and rejected: **stop mutating in the processor** (return the
 chosen icon via the context and have `get_attr_native_value` store it on
 the entity). More invasive for no gain in maintenance mode; the
 `__init__` copy makes the existing in-place flow correct as-is.
 
+Considered and rejected, second alternative: **HA range-based icon
+translations**. The icon machinery in HA 2026.12.2 (`helpers/icon.py`)
+covers **service** icons (`icons.json`, services only) plus two
+hardcoded ladders (`icon_for_battery_level`, `icon_for_signal_level`) —
+there is no config-driven range-icon mechanism for entity states, so
+nothing idiomatic exists to delegate the sign-based icon to. Rejected
+for the same maintenance-mode reason: the two-halves fix is smaller
+and stays inside the existing pipeline.
+
 Knock-on effects, all behaviour-neutral:
 
 - `RinnaiGasSensor` (`:627`) inherits both halves. It bypasses the
   pipeline (overrides `native_value`) and the gas `0xE0` entry carries no
-  triplet, so its icon is unchanged.
+  triplet, so its icon is unchanged. Subclass audit: `RinnaiGasSensor`
+  is the **only** `EchonetSensor` subclass and neither assigns
+  `_attr_icon` nor defines `icon` (grep-verified) — the new property
+  cannot silently override anything. `SharpSensor` is a separate
+  hierarchy (`SharpFieldEntity, SensorEntity`), and `EchonetSelect`'s
+  `icon` property lives on an unrelated class.
+- **Stale icon when the data disappears is deliberate**: with no reading
+  for the op_code the pipeline does not run, so the last icon (static or
+  sign-based) persists — G3 pins this. The value itself is `None` (HA
+  renders the state unknown) in that situation, so the persisted icon
+  is not load-bearing.
 - `binary_sensor.py:247` also stores attributes without a copy, but no
   binary-sensor code path mutates them — out of scope (§7).
 - 008's S4 pins stay **behaviourally** green: the processors keep
@@ -180,6 +203,20 @@ construction trips on the `__init__` chain, fall back to the
   attrs = static outline `CONF_ICON` + triplet; positive reading →
   `entity.icon` is the filled variant. Pre-fix the icon stays the
   static outline value.
+- **G2b — same-write icon through `async_write_ha_state()` (red
+  pre-fix).** Pins the HA ordering the fix relies on (§2): after one
+  `async_write_ha_state()`, the written state carries the new
+  sign-based icon (`ATTR_ICON` in the state attributes), not the
+  init-time snapshot. Harness: `fake_hass` is a real `HomeAssistant`
+  (conftest.py:61) — assign `entity.hass`/`entity.entity_id` and read
+  the written state back via `hass.states.async_get(...)`; the
+  no-platform warning (`helpers/entity.py:1057` ff) does not block the
+  write and the default `_platform_state = NOT_ADDED` passes the guard
+  (:1229 ff). This is the suite's first `async_write_ha_state`
+  precedent — if the write path demands more scaffolding than the note
+  allows, fall back to `entity._async_calculate_state()` (the same
+  computation path, no hass) and note the deviation in the PR.
+  Implementation PR decides, convention noted either way.
 - **G3 — no-data passthrough (green pre- and post-fix; regression
   guard).** `op_code` absent from coordinator data →
   `get_attr_native_value()` is `None` and the icon is unchanged (static
@@ -194,6 +231,10 @@ Mutation demos for the implementation PR:
 - (a) drop the `dict()` copy at `:481` → G1's `CONF_ICON not in shared`
   goes red.
 - (b) delete the `icon` property → G1/G2 icon assertions go red.
+- (c) keep the property but return `self._attr_icon` instead of
+  re-reading the dict → G1/G2 icon assertions go red (triplet serves
+  the init-time `None`, solar the static outline) — pins the re-read
+  semantics specifically, not just the property's existence.
 
 ## 5. Production change summary
 
@@ -203,17 +244,27 @@ Mutation demos for the implementation PR:
    setup paths share module-level config dicts by reference;
    `IconProcessor` mutates per update).
 2. New `icon` property (§2 code) next to `native_value` (`:522`).
+3. **Remove** the now-dead `self._attr_icon =
+   self._sensor_attributes.get(CONF_ICON)` at `:490` (maintainer
+   decision, review round 1). Once the property shadows HA's `icon`
+   cached_property, nothing reads `_attr_icon` for our entities: the
+   only `_attr_icon` readers in HA core are that shadowed property
+   (`helpers/entity.py:902-903`, HA 2026.12.2) plus unrelated
+   integrations, and the sole subclass `RinnaiGasSensor` neither
+   assigns nor reads it (§2 audit). Removal keeps the icon story in one
+   place (the dict + property) instead of leaving a vestigial
+   assignment that looks load-bearing.
 
 No other production file changes. No const.py changes.
 
 ## 6. Validation checklist
 
-- [ ] G1 (+ G2) written and run **red** on master before the fix
+- [ ] G1 (+ G2, G2b) written and run **red** on master before the fix
       (command shown in the PR).
-- [ ] Fix landed; G1–G3 green; G4 docstring reworded; suite green
+- [ ] Fix landed; G1–G3 + G2b green; G4 docstring reworded; suite green
       (`.venv/bin/python -m pytest tests -q`; baseline 457 passed /
       1 skipped at `aaa11c4` — re-count at merge).
-- [ ] Mutation demos (a)/(b) red, then reverted (`git diff` clean).
+- [ ] Mutation demos (a)/(b)/(c) red, then reverted (`git diff` clean).
 - [ ] `.venv/bin/black --check tests/ custom_components/` clean.
 - [ ] `flake8 custom_components tests --count --select=E9,F63,F7,F82`
       and `python -m compileall -q custom_components tests` clean.
