@@ -275,7 +275,9 @@ No other production file changes. No const.py changes.
       (command shown in the PR). — run at `406e937` + the tests-only
       commit: 3 failed / 4 passed — G1 `None == arrow-up`, G2/G2b
       `outline == filled`; G3 4/4 green by design (no-data paths must
-      not change).
+      not change). Re-run at review round 1 against the 8-test file
+      (G3b added): 4 failed / 4 passed — the same three snapshot
+      assertions plus G3b.
 - [x] Fix landed; G1–G3 + G2b green; G4 docstring reworded; suite green
       (`.venv/bin/python -m pytest tests -q`; baseline 457 passed /
       1 skipped at `aaa11c4` — re-count at merge). — 465 passed /
@@ -283,15 +285,21 @@ No other production file changes. No const.py changes.
       branch-point count equals the baseline and the +8 are exactly the
       new guards (G1/G2/G2b/G3×4/G3b).
 - [x] Mutation demos (a)/(b)/(c) red, then reverted (`git diff` clean).
-      — (a) drop the copy: G1 red via the contamination guard
-      (`shared.get(CONF_ICON) is None` → arrow-down leaked from B).
-      (b) drop the property: 5 red (G1/G2 `None`, G2b `KeyError:
-      'icon'`, G3-solar ×2 `None != static`). (c) serve `_attr_icon`
-      from the property: every icon read raises `AttributeError` — all
-      8 red; `_attr_icon` is annotation-only (entity.py:629) and no
-      value materialises on Python 3.14.10, so it never "returns None";
-      the stronger variant (re-add the `:490` assignment, property
-      serves it) gives the clean assertion reds (G1/G2/G2b).
+      — Re-run verbatim at review round 1 against the 8-test file
+      (G3b added): (a) drop the copy: 1 red — G1 via the `a.icon`
+      assertion (`'mdi:battery-arrow-down' == 'mdi:battery-arrow-up'`,
+      B's last-write leaks into A's read); the trailing
+      `CONF_ICON not in shared` guard is not reached (pytest stops at
+      the first failure). (b) disable the property: 6 red — G1/G2/G3b
+      `None == expected`, G2b `KeyError: 'icon'`, G3-solar ×2
+      `None != static` (Entity.icon falls back to None: entity.py:899-
+      906 — no `_attr_icon`, no entity_description); G3-triplet ×2
+      stay green (`None == None`). (c) serve `_attr_icon` from the
+      property: every icon read raises `AttributeError` — all 8 red;
+      `_attr_icon` is annotation-only (entity.py:629) and no value
+      materialises on Python 3.14.10, so it never "returns None"; the
+      stronger variant (re-add the `:490` assignment, property serves
+      it): 4 red — G1/G2/G2b/G3b clean assertion reds, G3×4 green.
 - [x] G2b harness declared in the PR (round-2 nit): which path was used
       — `async_write_ha_state()` or the `_async_calculate_state()`
       fallback — and why. — `async_write_ha_state()` path; deviations
