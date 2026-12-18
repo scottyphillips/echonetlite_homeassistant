@@ -25,6 +25,9 @@
 > Rebased onto master (`aaa11c4`, 017 merged + 4.0.10 released): 013-F6
 > now closed in §1 by master's edit; the rev-4 cross-ref on the 4.0.10
 > release bullet dropped as moot (release published, bullet closed).
+> Review round 2: the bullet's tag attribution corrected — tag `4.0.10`
+> sits at `cefc03e`, the post-merge docs commit; the 017 merge itself is
+> `af9edb4` (the README row, the archived 017 and §5 already agree).
 > Item keys are **source-based and stable** (e.g. `013-F6`); the rev 1/2
 > T-numbers are void. **Baseline:** master `b15c4bf` — counts and line refs
 > drift; re-verify before acting.
@@ -176,7 +179,8 @@ Do not implement before the spec is approved.
 ## 2. Pending maintainer decisions — decisions first; any fix follows the normal proposal flow
 
 - ~~**Publish the 4.0.10 tag and release**~~ — **Done 2026-12-18**: tag
-  `4.0.10` (`cefc03e`, the 017 merge) pushed and the GitHub release
+  `4.0.10` (at `cefc03e` — the post-merge docs commit recording 017; the
+  merge itself is `af9edb4`) pushed and the GitHub release
   published ("4.0.10 - pychonet 2.8.3, new device support and reliability
   fixes"); suite 457 passed / 1 skipped and the static gates green at the
   tagged commit. HACS/marketplace picks the version up from the tag. The
