@@ -115,11 +115,14 @@ Knock-on effects, all behaviour-neutral:
   cannot silently override anything. `SharpSensor` is a separate
   hierarchy (`SharpFieldEntity, SensorEntity`), and `EchonetSelect`'s
   `icon` property lives on an unrelated class.
-- **Stale icon when the data disappears is deliberate**: with no reading
-  for the op_code the pipeline does not run, so the last icon (static or
-  sign-based) persists — G3 pins this. The value itself is `None` (HA
-  renders the state unknown) in that situation, so the persisted icon
-  is not load-bearing.
+- **Stale icon is deliberate**: whenever the pipeline produces no new
+  sign-based icon — no reading for the op_code (early return; the
+  pipeline does not run at all), or a reading that is `None` or
+  non-numeric (`IconProcessor` skips both, `sensor.py:220-223`; the
+  upstream processors pass `None` through unchanged) — the last icon
+  (static or sign-based) persists. G3 pins both cases. The value itself
+  is `None` (HA renders the state unknown) in those situations, so the
+  persisted icon is not load-bearing.
 - `binary_sensor.py:247` also stores attributes without a copy, but no
   binary-sensor code path mutates them — out of scope (§7).
 - 008's S4 pins stay **behaviourally** green: the processors keep
@@ -218,7 +221,9 @@ construction trips on the `__init__` chain, fall back to the
   computation path, no hass) and note the deviation in the PR.
   Implementation PR decides, convention noted either way.
 - **G3 — no-data passthrough (green pre- and post-fix; regression
-  guard).** `op_code` absent from coordinator data →
+  guard).** Parametrized (round-2 nit): (i) `op_code` absent from
+  coordinator data (early return) and (ii) reading present but `None`
+  (pipeline passes it through; `IconProcessor` skips) — both →
   `get_attr_native_value()` is `None` and the icon is unchanged (static
   value when present, `None` for triplet-only attrs).
 - **G4 — 008 pin refresh.** `test_icon_mutates_attributes_in_place`
@@ -265,6 +270,14 @@ No other production file changes. No const.py changes.
       (`.venv/bin/python -m pytest tests -q`; baseline 457 passed /
       1 skipped at `aaa11c4` — re-count at merge).
 - [ ] Mutation demos (a)/(b)/(c) red, then reverted (`git diff` clean).
+- [ ] G2b harness declared in the PR (round-2 nit): which path was used
+      — `async_write_ha_state()` or the `_async_calculate_state()`
+      fallback — and why.
+- [ ] Post-fix repro demonstration for reviewers (round-2 nit): the §3
+      scenario re-run against the fixed code — `shared` carries no
+      `CONF_ICON` (G1 green) and the two entities serve their own icons
+      (arrow-up / arrow-down); the baseline last-writer-wins outcome is
+      visibly gone.
 - [ ] `.venv/bin/black --check tests/ custom_components/` clean.
 - [ ] `flake8 custom_components tests --count --select=E9,F63,F7,F82`
       and `python -m compileall -q custom_components tests` clean.
