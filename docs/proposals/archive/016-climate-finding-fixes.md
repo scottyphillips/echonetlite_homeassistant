@@ -1,17 +1,17 @@
 # Proposal 016: Climate finding fixes (015 F1/F3/F4)
 
-> **Status:** Approved — PR #306 (review rounds 1-4; maintainer approval 2026-12-18, landing order F1 → F3 → F4 confirmed). Implementation queued as a separate test-first PR.
+> **Status:** Implemented — via PR #307 (merge `6ef2e39`): test-first implementation after the approved spec (PR #306; review rounds 1-4, landing order F1 → F3 → F4). Review verdicts: round 1 — mergeable, five follow-ups resolved (§7); round 2 — PR-text corrections; round 3 — body trimmed for the squash-merge history. Gates: 448 passed / 1 skipped; black, flake8, compileall clean.
 > **Created:** 2026-12-18 · **Baseline:** master `f627b4a` (post-015)
-> **Source:** [015](archive/015-climate-trait-mapping-tests.md) §6
+> **Source:** [015](015-climate-trait-mapping-tests.md) §6
 > findings F1/F3/F4 — recorded report-only when the 015 suite pinned
 > them; F4 was reviewer-reported during the PR #305 round. The maintainer
 > directed these into one fix proposal.
-> **Related:** [013](archive/013-options-flow-schema-tests.md) F6 — the
+> **Related:** [013](013-options-flow-schema-tests.md) F6 — the
 > sibling option-plumbing finding (different layer: flow schema vs
-> startup consumption; F6 stays there); [005](005-setup-config-flow-platform-coverage.md)
+> startup consumption; F6 stays there); [005](../005-setup-config-flow-platform-coverage.md)
 > rev 5 — the direction record that named F3/F4 directed fix-proposal
-> candidates; [008](archive/008-sensor-value-pipeline-tests.md) /
-> [010](archive/010-deprecated-climate-members.md) — existing climate
+> candidates; [008](008-sensor-value-pipeline-tests.md) /
+> [010](010-deprecated-climate-members.md) — existing climate
 > pins the fixes below must not break.
 
 ---

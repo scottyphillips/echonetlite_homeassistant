@@ -160,6 +160,9 @@ SET-frame shapes and the verification-poll refresh. Findings F1-F4
 report-only — F3 (startup coerces scalar USER_OPTIONS to False, killing
 `other_mode`/`as_idle`) and F4 (horizontal swing falls back to the
 vertical option list) join 013's F6 as directed fix-proposal candidates.
+F1/F3/F4 were directed into 016 — implemented via PR #307 (merge
+`6ef2e39`; [016](archive/016-climate-finding-fixes.md)); F2 stays
+report-only (harmless, pinned).
 The `async_add_devices` migration remains the separate next change.
 
 ## Validation checklist (applies to whichever spec emerges)
