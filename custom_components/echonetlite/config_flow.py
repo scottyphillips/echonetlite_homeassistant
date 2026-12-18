@@ -443,6 +443,48 @@ class ErrorIpChanged(HomeAssistantError):
     """Error to indicate we cannot connect."""
 
 
+def _ha_ui_swing_choices(setmap):
+    """The ``ha_ui_swing`` choice dict one HVAC instance's setmap offers
+    (017 §2.1 — the pre-017 per-instance list-building, unchanged): the
+    merged option lists of 0xA1/0xA3/0xA4 in ``USER_OPTIONS`` order,
+    minus the pop-list when 0xA4 (``ENL_AIR_VERT``) is settable. Empty
+    when no swing opcode is in the setmap."""
+    option_list = {}
+    for opt in USER_OPTIONS:
+        if opt in setmap and opt in [ENL_AIR_VERT, ENL_AUTO_DIRECTION, ENL_SWING_MODE]:
+            option_list.update(USER_OPTIONS[opt]["option_list"])
+    if ENL_AIR_VERT in setmap:
+        for del_key in [
+            "auto",
+            "non-auto",
+            "auto-horiz",
+            "not-used",
+            "horiz",
+            "vert-horiz",
+        ]:
+            option_list.pop(del_key, None)
+    return option_list
+
+
+def _common_ha_ui_swing_choices(instances):
+    """The choices valid for EVERY HVAC instance in the entry (017 §2):
+    the intersection of the per-instance choice dicts over all instances
+    with a non-empty list, preserving the first such instance's key
+    order (and labels). An empty intersection means the field is not
+    offered at all (017 §2.4) — with the option unset, ``climate``
+    derives a per-instance list from each device's own setmap."""
+    lists = [
+        c
+        for i in instances
+        if i["eojgc"] == 0x01 and i["eojcc"] == 0x30
+        if (c := _ha_ui_swing_choices(i["setmap"]))
+    ]
+    if not lists:
+        return {}
+    first, *rest = lists
+    return {k: v for k, v in first.items() if all(k in r for r in rest)}
+
+
 class OptionsFlowHandler(config_entries.OptionsFlow):
     def __init__(self, config):
         self._config_entry = config
@@ -451,6 +493,13 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         """Manage the options."""
         data_schema_structure = {}
+
+        # ha_ui_swing is per entry but applied to every HVAC entity, so
+        # its choices are computed once across all instances (017 §2) —
+        # see _common_ha_ui_swing_choices.
+        swing_choices = _common_ha_ui_swing_choices(
+            self._config_entry.data["instances"]
+        )
 
         # Handle HVAC and Air Cleaner User configurable options
         for instance in self._config_entry.data["instances"]:
@@ -494,32 +543,25 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                         )
 
                 # Handle setting Climate entity UI swing mode
-                if len(ha_swing_list) > 0:
-                    option_list = {}
-                    for opt in ha_swing_list:
-                        option_list.update(USER_OPTIONS[opt]["option_list"])
-                    if ENL_AIR_VERT in instance["setmap"]:
-                        for del_key in [
-                            "auto",
-                            "non-auto",
-                            "auto-horiz",
-                            "not-used",
-                            "horiz",
-                            "vert-horiz",
-                        ]:
-                            option_list.pop(del_key, None)
-                    if self._config_entry.options.get(OPTION_HA_UI_SWING) is not None:
-                        option_default = self._config_entry.options.get(
-                            OPTION_HA_UI_SWING
-                        )
-                    else:
-                        option_default = list(option_list.keys())
+                # (017: one common choice dict for the whole entry, so
+                # the repeated dict.update below writes identical keys —
+                # the old first-default/last-validator mix is gone).
+                if len(ha_swing_list) > 0 and swing_choices:
+                    saved = self._config_entry.options.get(OPTION_HA_UI_SWING)
+                    # Clamp the default to the allowed choices (017 §2.3);
+                    # a hand-edited non-list is treated as unset
+                    # (016 F3 hardening). An explicitly saved [] stays [].
+                    option_default = (
+                        list(swing_choices)
+                        if not isinstance(saved, list)
+                        else [k for k in saved if k in swing_choices]
+                    )
                     data_schema_structure.update(
                         {
                             vol.Optional(
                                 OPTION_HA_UI_SWING,
                                 default=option_default,
-                            ): cv.multi_select(option_list)
+                            ): cv.multi_select(swing_choices)
                         }
                     )
 

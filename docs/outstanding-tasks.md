@@ -38,7 +38,8 @@ The only item that blocks users today: they cannot save the options.
   designated "directed first fix-proposal candidate" by the 013/015 reviews;
   explicitly **not** covered by 016 (sibling-but-different-layer, 016 §3).
 - **State:** two HVAC instances in one config entry both write the
-  `ha_ui_swing` key (`config_flow.py:511-524`): the first instance's
+  `ha_ui_swing` key (`config_flow.py:511-524` at baseline `b15c4bf`; the
+  block is replaced by PR #308): the first instance's
   default survives while the last instance's validator options win, so the
   form's own defaults can fail validation and the user **cannot save the
   options** without editing that field. Deliberately unpinned (a UI-blocking
@@ -180,10 +181,10 @@ re-discovering them:
   remain welcome). The 0xA7 rename is display-only via `EOJX_CLASS`; no
   integration code keys on the old string.
 - **013 F1** — `async_step_misc` is dead code (call site commented out at
-  `config_flow.py:624`); if revived, its `super_energy` default is a raw
+  `config_flow.py:666`, post-017); if revived, its `super_energy` default is a raw
   unresolved list, unlike the per-instance resolved version.
-- **013 F2** — dead assignment `default_temp = ...` (`config_flow.py:528`).
-- **013 F3** — unreachable empty-schema branch (`:620`).
+- **013 F2** — dead assignment `default_temp = ...` (`config_flow.py:570`, post-017).
+- **013 F3** — unreachable empty-schema branch (`:662`, post-017).
 - **013 F4** — HVAC `other_mode` double-construction is the *normal* path;
   outcome correct (rev 2 correction); construction merely confusing.
 - **013 F5** — `fan_settings` default asymmetry: all option keys for HVAC,
