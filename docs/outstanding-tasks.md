@@ -6,24 +6,28 @@
 > all have specs. **Rev 2:** 2026-12-18, review of the initial version
 > incorporated: re-ordered, items re-categorised, 008 F3 closed as moot, the
 > async_add_devices item re-scoped (the "deprecated API" finding did not
-> verify), icon-attrs trace completed. Rev 2 renumbers the items —
-> references to the initial version's T1–T8 are void. **Baseline:** master
-> `b15c4bf` — counts and line refs drift; re-verify before acting.
+> verify), icon-attrs trace completed. **Rev 3:** 2026-12-18, second review
+> round incorporated: 008-F2 sharing paths corrected, contamination scope
+> and fix-shape details added, platform count fixed, WTY2001 moved to §2.
+> Item keys are **source-based and stable** (e.g. `013-F6`); the rev 1/2
+> T-numbers are void. **Baseline:** master `b15c4bf` — counts and line refs
+> drift; re-verify before acting.
 >
 > This document is a tracker, not a proposal. Production and test changes
 > still need their own approved spec (repo rule), with the tests/docs-only
 > combined flow per AGENTS.md as the fast track — the repo is in
 > **maintenance mode** (root `README.md`: no active feature development;
 > bug fixes and community PRs welcome), so that balance matters here.
-> Proposal IDs are stable; this file may be updated in place as items close.
+> Proposal and item keys are stable; this file may be updated in place as
+> items close.
 
 ---
 
 ## 1. Actionable open tasks
 
-Recommended order: **T1 → T2 → T3 → T4 → T5**.
+Recommended order: **013-F6 → 008-F2 → cosmetic sweep**.
 
-### T1 — Fix 013 F6: multi-instance `ha_ui_swing` default/options mix
+### 013-F6 — multi-instance `ha_ui_swing` default/options mix
 
 The only item that blocks users today: they cannot save the options.
 
@@ -38,42 +42,43 @@ The only item that blocks users today: they cannot save the options.
   defect is not a contract to enshrine).
 - **Action:** fix proposal (production change), test-first.
 
-### T2 — Sensor icon never reaches the entity (008 F2)
+### 008-F2 — sensor icon never reaches the entity
 
 Small real bug: HA keeps showing the init-time icon.
 
 - **Source:** [008](proposals/archive/008-sensor-value-pipeline-tests.md)
   §4 F2 ("review confirmed, separate fix later").
-- **Trace (rev 2, at baseline):** `ProcessingContext` receives
-  `attributes=self._sensor_attributes` (`sensor.py:540`) and `__init__`
-  stores it **without a copy** (`:481`) — so `IconProcessor`'s mutation
-  (`:216-230`) lands in the entity's own dict, and an `icon` property
-  reading `self._sensor_attributes.get(CONF_ICON)` would see it. **But**
-  `_sensor_attributes` is frequently a dict *shared* with the coordinator
-  config: the setup paths pass `_enl_op_codes[op_code]` (`:278`) and
-  `ENL_OP_CODES["default"]` (`:448`, `:458`) by reference — the `|` at
-  `:264` copies only the outer dict — so each update also mutates
-  module-level config, contaminating any other entity sharing that op_code.
-- **Fix shape:** both halves — a per-entity copy in `__init__` **and** an
-  `icon` property (or stop mutating in the processor). Concrete visible
-  impact either way: the 0x82/0xD3 triplet (no static `CONF_ICON`) always
-  shows `None`.
+- **Trace (rev 2, corrected rev 3, at baseline):** `ProcessingContext`
+  receives `attributes=self._sensor_attributes` (`sensor.py:540`) and
+  `__init__` stores it **without a copy** (`:481`) — so `IconProcessor`'s
+  mutation (`:216-230`) lands in the entity's own dict, and an `icon`
+  property reading `self._sensor_attributes.get(CONF_ICON)` would see it.
+  **But the dict is frequently shared:** the setup paths pass
+  `_enl_op_codes[op_code]` (`:278`) and `ENL_OP_CODES["default"]` (`:458`)
+  by reference, and `:448`'s `_enl_op_codes.get(op_code, …)` returns the
+  coordinator's own inner dict by reference on the found path (only its
+  `| {…}` fallback builds a new dict) — the `|` at `:264` copies just the
+  outer dict. So each update also mutates module-level config,
+  contaminating any other entity sharing that op_code.
+- **Contamination scope (rev 3):** `IconProcessor` only writes when
+  `CONF_ICON_POSITIVE in attrs` (`:220-224`), so contamination is limited
+  to op codes that define signed icons; the default dict is safe. The
+  realistic victim is two devices of the same class (e.g. two batteries or
+  two solar units) — each would show whichever device updated last, so a
+  bare `icon` property reading the shared dict would make the symptom
+  *worse*, not better. This is why the fix is both halves.
+- **Fix shape:** a shallow `dict(attributes)` copy in `__init__` is enough
+  (icon is a top-level string) **plus** the `icon` property (or stop
+  mutating in the processor). Visible impact either way: the 0x82/0xD3
+  triplet (no static `CONF_ICON`) always shows `None`.
+- **Test-first (rev 3):** the red test is a two-entity pair sharing one
+  `_enl_op_codes[op_code]` dict with opposite-sign values — it shows the
+  contamination and guards the `icon` property. 008's S4 pins assert the
+  processor mutates `attrs` (`test_icon_sign_branches`,
+  `test_icon_mutates_attributes_in_place`) — they need updating alongside
+  the fix.
 
-### T3 — WTY2001 special-case branch: dedicated decision
-
-A decision first, then a small fix if warranted — not silent deletion.
-
-- **Source:** [014](proposals/archive/014-setup-and-discovery-tests.md) §6
-  F1; PR #304 review directed a dedicated follow-up (tracked issue), not
-  deletion.
-- **State:** `config_flow.py:234-251` special-cases `WTY2001` + `eojcc
-  0x91` (Panasonic adapter, issue #117), but `0x91 ∉ EOJX_CLASS[1]`, so the
-  004 F2 guard skips it before the branch runs — dead behind the guard
-  (verified still present at baseline).
-- **Action:** decide whether the adapter's objects live under a different
-  EOC or the guard should exempt it.
-
-### T4 — Deferred cosmetic cleanup (batch candidate)
+### Cosmetic sweep — deferred dead code and style findings (batch candidate)
 
 All verified still present at baseline:
 
@@ -96,7 +101,7 @@ All verified still present at baseline:
   shortcut is a maintainer decision about the standing proposal-first
   convention, not something this tracker can decide unilaterally.
 
-### T5 — `async_add_devices` naming alignment (re-scoped, cosmetic, optional)
+### `async_add_devices` naming alignment (cosmetic, optional)
 
 - **Source:** 005 D5 recorded "it uses the deprecated `async_add_devices`
   API (review finding)".
@@ -110,9 +115,10 @@ All verified still present at baseline:
   normal call.
 - **What is real:** an inconsistency, not a deprecation —
   `climate.py:77`/`:85`, `cover.py:42`/`:63`, `fan.py:30`/`:42`,
-  `light.py:48`/`:106` name the callback `async_add_devices` while the
-  other eight platforms name it `async_add_entities`. "Climate only"
-  (005's framing) was the wrong scope either way.
+  `light.py:48`/`:106` name the callback `async_add_devices` while six
+  platforms (`binary_sensor`, `number`, `select`, `sensor`, `switch`,
+  `time`) name it `async_add_entities` — ten platforms in total.
+  "Climate only" (005's framing) was the wrong scope either way.
 - **Action:** optional cosmetic rename across those four files; no
   deprecation is being fixed. Low value in maintenance mode — do it only
   alongside other work.
@@ -122,8 +128,17 @@ All verified still present at baseline:
 - **Publish the 4.0.10 tag and release** — master carries version 4.0.10 in
   `manifest.json` (last tag: `4.0.9`); the publish was deliberately held
   (012, 2026-12-17). A release decision, not a code task.
-- **T4 fast track** — whether cosmetic cleanups may skip the full spec
-  (see the T4 process note).
+- **014-F1 — WTY2001 special-case branch** (moved from §1, rev 3): a
+  decision first, then a small fix if warranted — not silent deletion.
+  [014](proposals/archive/014-setup-and-discovery-tests.md) §6 F1; PR #304
+  review directed a dedicated follow-up (tracked issue). `config_flow.py:234-251`
+  special-cases `WTY2001` + `eojcc 0x91` (Panasonic adapter, issue #117),
+  but `0x91 ∉ EOJX_CLASS[1]`, so the 004 F2 guard skips it before the
+  branch runs — dead behind the guard (verified still present at baseline).
+  Decide whether the adapter's objects live under a different EOC or the
+  guard should exempt it.
+- **Cosmetic-sweep fast track** — whether the sweep may skip the full spec
+  (see its process note above).
 
 ## 3. Deliberate test-coverage gaps (recorded so they are not forgotten)
 
