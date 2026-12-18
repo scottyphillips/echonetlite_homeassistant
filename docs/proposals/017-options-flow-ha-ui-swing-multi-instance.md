@@ -98,6 +98,18 @@ Single-instance behaviour is **identical** to today for every input except
 the stale-key case in (3), which today dead-ends. Existing pins T1/T2b/T4
 are the regression guard (§4).
 
+**Why an instance with no swing opcodes does not constrain (R6, review
+round).** An HVAC instance with none of 0xA1/0xA3/0xA4 in its setmap has
+no opinion on the option — its per-instance list is empty, so it is
+excluded from the intersection rather than forcing it empty. Verified
+safe at the consumer: `EchonetClimate.__init__` only enables the
+`SWING_MODE` feature when 0xA4 or 0xA3 is settable
+(`climate.py:141-144`), so such an instance's swing control is never
+offered in the UI — a saved list applied verbatim to its
+`_attr_swing_modes` (`climate.py:524-532`) is never surfaced. (An
+0xA1-only instance also lacks the feature flag — a pre-existing quirk,
+untouched here.)
+
 Sketch (illustrative; the implementation PR owns the final shape):
 
 ```python
@@ -158,6 +170,12 @@ intersection-or-unset is acceptable for a configuration this uncommon.
   `other_mode` use static, instance-independent choice lists, so the
   same-key `dict.update` is benign for them (verified: only
   `ha_ui_swing` builds its choices per instance).
+- **Submitting with an empty intersection drops a saved value** (review
+  round). With the field omitted, submitting the form replaces the
+  entry's options wholesale, so a previously saved `ha_ui_swing` is
+  dropped rather than carried over. That is the intended outcome — the
+  value cannot be valid for the entry — and no migration is involved;
+  pinned by R7.
 - The AirCleaner branch (0x35) is untouched.
 - The deferred style fixes in `config_flow.py` (`:182`, `:372`) and the
   record-only 013 findings F1-F5 stay as tracked.
@@ -228,41 +246,56 @@ written.
   clamp-to-empty case to R3's parametrisation (saved `["bogus"]` →
   default `[]`).
 
-## Appendix A — reproduction (no Home Assistant needed)
+## Appendix A — reproduction
 
-Run from the repo root on the baseline tree. `homeassistant` is stubbed
-only so `const.py` imports; the option tables and the voluptuous marker
-behaviour are the real ones. This does **not** replace the harness runs in
-§5 — it reproduces the mechanism and tests the choice logic.
+The drafting-time reproduction was a standalone script that loaded the
+real `const.py` option tables behind a `homeassistant` stub and simulated
+the `dict.update` marker collision. It is **not committed** — AGENTS.md
+forbids PR-note files and requires every claim to be reproducible by the
+command shown — so two committed reproductions cover the same ground:
 
-```bash
-pip install voluptuous pychonet==2.8.3
-python3 017-repro.py   # attached alongside this proposal
-```
+1. **The mechanism** — self-contained (needs only `voluptuous`; the two
+   choice lists are the real 0xA3/0xA4 tables after the six-key pop-list,
+   the same constants the R tests pin):
 
-What the script does:
+   ```python
+   import voluptuous as vol
 
-1. Load `custom_components/echonetlite/const.py` by file path with a stub
-   finder for `homeassistant.*`.
-2. Rebuild the per-instance list: merge `USER_OPTIONS[opt]["option_list"]`
-   for the swing opcodes present; apply the six-key pop-list when
-   `ENL_AIR_VERT` is present.
-3. Simulate the current write: two `dict.update({vol.Optional("ha_ui_swing",
-   default=...): validator})` calls; print the surviving marker default and
-   validator choices.
+   inst1 = ["vert", "upper", "upper-central", "central", "lower-central", "lower"]
+   inst2 = ["not-used", "vert", "horiz", "vert-horiz"]
 
-Observed (instances `[0xA3, 0xA4]`, `[0xA3]`):
+   schema = {}
+   schema.update({vol.Optional("ha_ui_swing", default=inst1): vol.In(inst1)})
+   schema.update({vol.Optional("ha_ui_swing", default=inst2): vol.In(inst2)})
+   marker, validator = next(iter(schema.items()))
+   default = marker.default
+   default = default() if callable(default) else default
+   print("surviving default:", default)
+   print("validator allows:", validator.container)
+   print("defaults outside validator:", [x for x in default if x not in validator.container])
+   ```
 
-```
-inst1: ['vert','upper','upper-central','central','lower-central','lower']
-inst2: ['not-used','vert','horiz','vert-horiz']
-surviving default: inst1's six keys
-surviving validator allows: inst2's four keys
-defaults outside validator: upper, upper-central, central, lower-central, lower
-intersection: ['vert']
-reverse order: default ['not-used','vert','horiz','vert-horiz'],
-               validator allows ['vert','upper',...,'lower']  -> not-used/horiz/vert-horiz rejected
-disjoint (0xA1-only x 0xA4-only): intersection == []
-stale saved default ['vert','bogus'] (single instance): raises
-  "value must be one of [...] @ data['ha_ui_swing'][1]"
-```
+   Observed:
+
+   ```
+   surviving default: ['vert', 'upper', 'upper-central', 'central', 'lower-central', 'lower']
+   validator allows: ['not-used', 'vert', 'horiz', 'vert-horiz']
+   defaults outside validator: ['upper', 'upper-central', 'central', 'lower-central', 'lower']
+   ```
+
+   Markers with the same field name are equal, so `dict.update` keeps the
+   first key (and its default) and replaces only the value — the
+   order-independent dead-end of §1. The drafting script additionally
+   verified the reverse order (inst2's `not-used`/`horiz`/`vert-horiz`
+   outside inst1's validator), the disjoint 0xA1-only × 0xA4-only case
+   (intersection empty) and the stale-saved-key dead-end with a single
+   instance; those are now pinned by R1-R4 on the fixed tree.
+
+2. **The end-to-end defect** — the R tests drive the real
+   `OptionsFlowHandler`; on master `4e33e01` (the approval commit — no
+   code drift from the baseline `b15c4bf`) they fail with the
+   `MultipleInvalid`s recorded in §5:
+
+   ```bash
+   .venv/bin/python -m pytest tests/test_options_flow_schema.py -k "r1 or r2 or r3 or r4" -v
+   ```
