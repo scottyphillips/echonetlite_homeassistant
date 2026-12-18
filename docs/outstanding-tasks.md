@@ -12,14 +12,19 @@
 > entries, platform count fixed, WTY2001 moved to §2, sweep members and
 > the rename given stable keys, §2 heading reworded. **Rev 4:** 2026-12-18,
 > issue #258 teardown recorded: 258-C (§4, latent upstream gaps), 258-D (§2,
-> isolation decision), 258-E (§3, ESS Wire-profile candidate) added;
-> cross-ref on the 4.0.10 release bullet. Parts A/B of #258 verified fixed
-> at master (`2415dec` crash fix in 4.0.3; Release R rev.4 tables in
-> pychonet 2.8.3) — details in the issue comment. **Rev 5:** 2026-12-18,
-> issue #280 triage recorded: 280-A (§1, accepted light brightness/ON
-> suppression option — proposal deliberately deferred by the maintainer),
-> 280-B (§4, report-only dead fallback branch in `light.py`); triage
-> comment posted on the issue.
+> isolation decision), 258-E (§3, ESS Wire-profile candidate) added.
+> Parts A/B of #258 verified fixed at master (`2415dec` crash fix in 4.0.3;
+> Release R rev.4 tables in pychonet 2.8.3) — details in the issue comment.
+> **Rev 5:** 2026-12-18, issue #280 triage recorded: 280-A (§1, accepted
+> light brightness/ON suppression option — proposal deliberately deferred
+> by the maintainer), 280-B (§4, report-only dead fallback branch in
+> `light.py`); triage comment posted on the issue. **Rev 6:** 2026-12-18,
+> PR #309 review round: 258-C re-run against the pychonet 2.8.3 wheel —
+> the reviewer's reproduction held: the four ESS classes carry no F-range
+> EPC names at all, so the entry's framing and source are corrected.
+> Rebased onto master (`aaa11c4`, 017 merged + 4.0.10 released): 013-F6
+> now closed in §1 by master's edit; the rev-4 cross-ref on the 4.0.10
+> release bullet dropped as moot (release published, bullet closed).
 > Item keys are **source-based and stable** (e.g. `013-F6`); the rev 1/2
 > T-numbers are void. **Baseline:** master `b15c4bf` — counts and line refs
 > drift; re-verify before acting.
@@ -268,17 +273,29 @@ re-discovering them:
   decodes it, note the 4-byte shape.
 - **001** — no CI change for the test foundation: static-only CI remains
   the maintainer's decision.
-- **258-C — F-range EPC name gaps (latent, upstream)** — verified against
-  the pychonet 2.8.3 tables and the #258 reporter's full GET maps: 0x02-0x7E
-  still lacks 0xF5/0xF8; 0x02-0x7D lacks 0xF0/0xF2/0xF4/0xF5/0xF8/0xF9/
-  0xFA/0xFB/0xFC; 0x02-0xA5 lacks 0xF5/0xF6 (0x02-0x79 clean). `EPC_SUPER`
-  covers 0x80-0x9F only. Not user-visible today — entities are only created
-  for EPCs in the update-flags list with op-code entries
-  (`sensor.py:267-296`), and the reporter saw no warnings for these on
-  4.0.3 — but they would surface if entity support reaches those EPCs, or
-  via the debug-level polling log. Upstream pychonet data gap (Release R
-  rev.4 tables), not integration code; candidate issue on the pychonet
-  repo.
+- **258-C — no F-range EPC names on the ESS classes (latent, upstream)** —
+  **rev 6 correction (PR #309 review round):** re-run against the
+  **pychonet 2.8.3 wheel** in `.venv` (the copy the suite runs against)
+  after the reviewer could not reproduce the rev-4 framing. The rev-4
+  wording ("0x02-0x7E still lacks 0xF5/0xF8" etc.) implied other F-range
+  names existed — they do not: `EPC_CODE` (`lib/epc.py`) and
+  `MRA_EPC_NAMES` (`lib/epc_mra.py`) carry **zero** 0xF0-0xFF keys for all
+  four classes (max keys: 0xEF for 0x7D/0x7E, 0xE9 for 0x79, 0xE8 for
+  0xA5); `EPC_SUPER` covers 0x80-0x9F only. Mirror divergence ruled out:
+  the four class files and both name-table files are byte-identical
+  between the wheel and the 012 local mirror (`2.8.3-5-gceb836d`; its
+  post-tag commits touch none of them). The rev-4 list was derived from
+  the #258 reporter's GET maps (2026-06-22 comment) — the F-range EPCs
+  the devices actually report: 0x02-0x7D
+  0xF0/0xF2/0xF4/0xF5/0xF8/0xF9/0xFA/0xFB/0xFC (nine); 0x02-0x7E 0xF5/0xF8;
+  0x02-0xA5 0xF5/0xF6; 0x02-0x79 none (hence "clean"). Not user-visible
+  today — entities are only created for EPCs in the update-flags list with
+  op-code entries (`sensor.py:267-296`), and the reporter saw no warnings
+  for these on 4.0.3 — but they would surface if entity support reaches
+  those EPCs, or via the debug-level polling log. Upstream pychonet data
+  gap, not integration code; the issue to file must say "no F-range names
+  at all" for these classes, with the reporter's list as the evidence of
+  what devices report.
 - **280-B — `light.py` `async_turn_on` fallback branch effectively dead**
   (found during the #280 triage, baseline `a1671ea`): the
   `on()` → `setBrightness()`/`setColorTemperature()` fallback
