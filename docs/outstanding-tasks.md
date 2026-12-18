@@ -8,7 +8,9 @@
 > async_add_devices item re-scoped (the "deprecated API" finding did not
 > verify), icon-attrs trace completed. **Rev 3:** 2026-12-18, second review
 > round incorporated: 008-F2 sharing paths corrected, contamination scope
-> and fix-shape details added, platform count fixed, WTY2001 moved to §2.
+> and fix-shape details added, impact line reworded to the named const.py
+> entries, platform count fixed, WTY2001 moved to §2, sweep members and
+> the rename given stable keys, §2 heading reworded.
 > Item keys are **source-based and stable** (e.g. `013-F6`); the rev 1/2
 > T-numbers are void. **Baseline:** master `b15c4bf` — counts and line refs
 > drift; re-verify before acting.
@@ -25,7 +27,8 @@
 
 ## 1. Actionable open tasks
 
-Recommended order: **013-F6 → 008-F2 → cosmetic sweep**.
+Recommended order: **013-F6 → 008-F2 → cosmetic sweep** (the 005-D5
+rename: optional, only alongside other work).
 
 ### 013-F6 — multi-instance `ha_ui_swing` default/options mix
 
@@ -61,16 +64,20 @@ Small real bug: HA keeps showing the init-time icon.
   outer dict. So each update also mutates module-level config,
   contaminating any other entity sharing that op_code.
 - **Contamination scope (rev 3):** `IconProcessor` only writes when
-  `CONF_ICON_POSITIVE in attrs` (`:220-224`), so contamination is limited
-  to op codes that define signed icons; the default dict is safe. The
+  `CONF_ICON_POSITIVE in attrs` (`:220-224`), and only two `const.py`
+  entries define the triplet (`0xE0` solar, `0xD3` power — verified rev 3),
+  so contamination is limited to those; the default dict is safe. The
   realistic victim is two devices of the same class (e.g. two batteries or
   two solar units) — each would show whichever device updated last, so a
   bare `icon` property reading the shared dict would make the symptom
   *worse*, not better. This is why the fix is both halves.
 - **Fix shape:** a shallow `dict(attributes)` copy in `__init__` is enough
   (icon is a top-level string) **plus** the `icon` property (or stop
-  mutating in the processor). Visible impact either way: the 0x82/0xD3
-  triplet (no static `CONF_ICON`) always shows `None`.
+  mutating in the processor). Visible impacts (rev 3, verified at
+  baseline): the `0xD3` power entry (`const.py:865-871` — battery-arrow
+  triplet, no static `CONF_ICON`) always shows `None`; the solar `0xE0`
+  entry (`const.py:639-646`) keeps its static outline icon and never
+  switches to its filled "positive" icon.
 - **Test-first (rev 3):** the red test is a two-entity pair sharing one
   `_enl_op_codes[op_code]` dict with opposite-sign values — it shows the
   contamination and guards the `icon` property. 008's S4 pins assert the
@@ -78,18 +85,18 @@ Small real bug: HA keeps showing the init-time icon.
   `test_icon_mutates_attributes_in_place`) — they need updating alongside
   the fix.
 
-### Cosmetic sweep — deferred dead code and style findings (batch candidate)
+### Cosmetic sweep (batch: 006-F4, 005-style, 004-deferred)
 
 All verified still present at baseline:
 
-- **006 F4** — dead "Fallback to connector data" branches in
+- **006-F4** — dead "Fallback to connector data" branches in
   `number.py` `native_max_value` (~`:112`, `:122`): redundant duplicates
   from the 4.0.0 rewrite. Cleanup deferred per maintainer decision
   2026-12-16.
-- **005 rev 2 style findings** — misplaced docstring at
+- **005-style** — misplaced docstring at
   `config_flow.py:372` (after the signature, inside the function body) and
   `str.strip(x)` at `:182` (unbound-call style).
-- **004 deferred** — the "no supported devices" config-flow text is a raw
+- **004-deferred** — the "no supported devices" config-flow text is a raw
   string with decimal EOC codes; a translation key and hex codes would be
   friendlier (optional, non-blocking per the PR #288 review).
 
@@ -97,11 +104,11 @@ All verified still present at baseline:
   under the tests/docs-only combined flow (the AGENTS.md tests-only
   precedent) instead of a full spec — these cleanups are behaviour-neutral,
   and a spec per cosmetic batch is heavy for a maintenance-mode repo.
-  Caveat: 006 F4 touches production code (`number.py`), so extending the
+  Caveat: 006-F4 touches production code (`number.py`), so extending the
   shortcut is a maintainer decision about the standing proposal-first
   convention, not something this tracker can decide unilaterally.
 
-### `async_add_devices` naming alignment (cosmetic, optional)
+### 005-D5 — `async_add_devices` naming alignment (cosmetic, optional)
 
 - **Source:** 005 D5 recorded "it uses the deprecated `async_add_devices`
   API (review finding)".
@@ -123,7 +130,7 @@ All verified still present at baseline:
   deprecation is being fixed. Low value in maintenance mode — do it only
   alongside other work.
 
-## 2. Pending maintainer decisions (no proposal needed)
+## 2. Pending maintainer decisions — decisions first; any fix follows the normal proposal flow
 
 - **Publish the 4.0.10 tag and release** — master carries version 4.0.10 in
   `manifest.json` (last tag: `4.0.9`); the publish was deliberately held
