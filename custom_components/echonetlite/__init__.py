@@ -42,6 +42,7 @@ from .const import (
 from .connectors import (
     ECHONETConnector,
     DeviceTimeoutError,
+    resolve_user_option,
 )
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -472,30 +473,13 @@ async def update_listener(hass, entry):
     for instance in hass.data[DOMAIN][entry.entry_id]:
         if instance["instance"]["eojgc"] == 1 and instance["instance"]["eojcc"] == 48:
             for option in USER_OPTIONS.keys():
-                if (
-                    entry.options.get(USER_OPTIONS[option]["option"]) is not None
-                ):  # check if options has been created
-                    if isinstance(
-                        entry.options.get(USER_OPTIONS[option]["option"]), list
-                    ):
-                        if (
-                            len(entry.options.get(USER_OPTIONS[option]["option"])) > 0
-                        ):  # if it has been created then check list length.
-                            instance["echonetlite"]._user_options.update(
-                                {
-                                    option: entry.options.get(
-                                        USER_OPTIONS[option]["option"]
-                                    )
-                                }
-                            )
-                        else:
-                            instance["echonetlite"]._user_options.update(
-                                {option: False}
-                            )
-                    else:
-                        instance["echonetlite"]._user_options.update(
-                            {option: entry.options.get(USER_OPTIONS[option]["option"])}
-                        )
+                # 016 F3: the shared helper applies the same schema as
+                # the startup loop — this site used to store scalar
+                # values as-is, so 'other_mode' only worked after an
+                # options save and died at the next restart.
+                value = resolve_user_option(option, entry.options)
+                if value is not None:
+                    instance["echonetlite"]._user_options.update({option: value})
             for option in TEMP_OPTIONS.keys():
                 if entry.options.get(option) is not None:
                     instance["echonetlite"]._user_options.update(

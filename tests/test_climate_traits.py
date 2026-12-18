@@ -27,6 +27,7 @@ Baseline: master ``66b4bfe``. Run from the repo root:
 """
 
 import asyncio
+import logging
 
 import pytest
 from homeassistant.components.climate import (
@@ -35,11 +36,13 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.climate.const import ATTR_HVAC_MODE
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
 from pychonet.HomeAirConditioner import ENL_HVAC_MODE
 from pychonet.lib.const import SETC
 from pychonet.lib.functions import decodeEchonetMsg
 
+from custom_components.echonetlite import update_listener
 from custom_components.echonetlite.climate import (
     DEFAULT_FAN_MODES,
     DEFAULT_HVAC_MODES,
@@ -47,6 +50,7 @@ from custom_components.echonetlite.climate import (
     DEFAULT_SWING_HORIZ_MODES,
     EchonetClimate,
 )
+from custom_components.echonetlite.const import DOMAIN
 from helpers import HOME_AIR_CONDITIONER
 
 # Every test in this module talks to the HVAC family, not the Sharp default
@@ -56,6 +60,10 @@ pytestmark = [
     pytest.mark.asyncio,
     pytest.mark.parametrize("wire", [HOME_AIR_CONDITIONER], indirect=True),
 ]
+
+# Logger name for the 016 F1 caplog pins (warn-once policy), mirroring
+# test_connector_polling.py's module constant.
+LOGGER = "custom_components.echonetlite.climate"
 
 # Full-featured synthetic AC: every EPC the platform gates features on is
 # settable. T1b and the derivation tests override setmap to strip features.
@@ -153,6 +161,35 @@ def _track_verify_tasks(connector, monkeypatch):
 
     monkeypatch.setattr(connector.hass, "async_create_task", _track)
     return tasks
+
+
+def _climate_warnings(caplog):
+    """WARNING-and-above records from the climate logger only (016 F1
+    warn-once pins count these; other loggers' noise must not count)."""
+    return [
+        r for r in caplog.records if r.name == LOGGER and r.levelno >= logging.WARNING
+    ]
+
+
+def _make_entry(entry_id, options):
+    """Real ConfigEntry for the 016 F3 update_listener probe — the 004 F1
+    harness pattern (tests/test_setup_budgets.py:71,
+    tests/test_unload_closure.py:57). The listener reads only
+    entry.options and entry.entry_id."""
+    return ConfigEntry(
+        data={},
+        discovery_keys={},
+        domain=DOMAIN,
+        entry_id=entry_id,
+        minor_version=1,
+        options=options,
+        pref_disable_new_entities=False,
+        source="user",
+        subentries_data=(),
+        title="016 F3 listener probe",
+        unique_id=None,
+        version=1,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -256,56 +293,219 @@ async def test_t3_other_without_option_is_off(wire, make_connector):
 
 
 async def test_t3_other_as_idle_keeps_last_mode(wire, make_connector):
-    """With ENL_HVAC_MODE='as_idle' in _user_options, 'other' reports the
-    last concrete mode and IDLE action. _last_mode is recorded by
-    _set_attrs (construction runs it once; the test calls it again after
-    each wire change, exactly as _handle_coordinator_update would on a
-    real platform).
+    """With ENL_HVAC_MODE='as_idle', 'other' reports the last concrete
+    mode and IDLE action. _last_mode is recorded by _set_attrs
+    (construction runs it once; the test calls it again after each wire
+    change, exactly as _handle_coordinator_update would on a real
+    platform).
 
-    The option is set on _user_options directly, NOT via the config
-    entry: startup's USER_OPTIONS application coerces every non-list
-    option to False (connectors.py:312-315), so a scalar 'other_mode'
-    never arrives — finding F3 (015 §6), recorded for a follow-up fix
-    proposal rather than pinned here. The property mapping under test is
-    climate.py:193-195/227-228, which this exercises in full.
-    """
-    connector, entity = await make_climate(make_connector)
-    connector._user_options[ENL_HVAC_MODE] = "as_idle"
+    016 F3 flipped this test off the direct _user_options set (015 §4
+    recorded the direct-set as a workaround for finding F3): the option
+    now arrives through the config entry like every real setup —
+    make_climate seeds entry options BEFORE startup, exercising the
+    USER_OPTIONS application for real. The property mapping under test
+    is climate.py:193-195/227-228, which this exercises in full."""
+    connector, entity = await make_climate(
+        make_connector, options={"other_mode": "as_idle"}
+    )
+    assert connector._user_options[ENL_HVAC_MODE] == "as_idle"
     wire.mode = 0x43
     await refresh(connector)
     entity._set_attrs()
     assert entity._last_mode == HVACMode.HEAT
     wire.mode = 0x40
     await refresh(connector)
-    # 'other' is excluded from _last_mode recording (climate.py:323) —
-    # the review round's mutation (d): without the exclusion this would
-    # store 'other' and the as_idle read below would return it.
+    # 'other' is excluded from _last_mode recording — the 015 review
+    # round's mutation (d): without the exclusion this would store
+    # 'other' and the as_idle read below would return it.
     entity._set_attrs()
     assert entity._last_mode == HVACMode.HEAT
     assert entity.hvac_mode == HVACMode.HEAT
     assert entity.hvac_action == HVACAction.IDLE
 
 
-async def test_finding_unknown_mode_byte(wire, make_connector):
-    """Finding F1 (report-only, 015 §6): a 0xB0 byte outside
+async def test_finding_unknown_mode_byte(wire, make_connector, caplog):
+    """Finding F1 (015 §6, FIXED by 016): a 0xB0 byte outside
     DICT_41_MODES decodes to pychonet's _int fallback string
-    'Invalid setting' (epc_functions.py:108), so hvac_action takes the
-    unknown-mode branch (warning + IDLE) but hvac_mode returns that raw
-    string — a HVACMode-typed property yielding a non-enum value that
-    HA's UI cannot map. Pinned as current behaviour; the type violation
-    is for a future fix proposal, not this tests-only batch."""
+    'Invalid setting' (epc_functions.py:108). hvac_mode now guards its
+    return against the HVACMode enum values: an unknown value warns
+    once per DECODED STRING and reports OFF (the safe mapping — the
+    user can re-assert a known mode). hvac_action shares the warn-once
+    seen-set, so one unknown string yields at most ONE warning across
+    both properties — a second read of the same string logs at debug.
+    The OFF-mode/IDLE-action pairing is deliberate (review round 1
+    follow-up 3): hvac_mode must return an HVACMode and IDLE is not
+    one, while hvac_action's OFF stays reserved for status-OFF and the
+    'off' decode. _last_mode keeps the last valid mode: the _set_attrs
+    membership guard skips the raw string."""
     connector, entity = await make_climate(make_connector)
+    wire.mode = 0x43  # heat — the last valid mode before the unknown byte
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
     wire.mode = 0x50  # not in DICT_41_MODES
     await refresh(connector)
     assert connector.data[0xB0] == "Invalid setting"
+    assert entity.hvac_mode == HVACMode.OFF
     assert entity.hvac_action == HVACAction.IDLE
-    assert entity.hvac_mode == "Invalid setting"
-    # F1 extends (review round): _set_attrs excludes only 'auto'/'other'
-    # (climate.py:323), so it would also store the raw string in
-    # _last_mode — which matters once F3 is fixed and as_idle can
-    # return it.
+    # Shared seen-set: ONE warning TOTAL across the two properties, not
+    # one per property (016 §4 review-round requirement).
+    assert len(_climate_warnings(caplog)) == 1
+    # A second read of the same value: debug, never a second warning.
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.hvac_action == HVACAction.IDLE
+    assert len(_climate_warnings(caplog)) == 1
+    # Warn-once is keyed on the DECODED STRING, not the byte: pychonet's
+    # fallback returns 'Invalid setting' for every unknown byte
+    # (epc_functions.py:108) and the raw byte is not reachable from the
+    # entity, so a second distinct unknown byte is the same string —
+    # already seen — and logs at debug (review round 1 follow-up 2).
+    wire.mode = 0x51  # another unknown byte, same decode
+    await refresh(connector)
+    assert connector.data[0xB0] == "Invalid setting"
+    assert entity.hvac_mode == HVACMode.OFF
+    assert len(_climate_warnings(caplog)) == 1  # demoted to debug
     entity._set_attrs()
-    assert entity._last_mode == "Invalid setting"
+    assert entity._last_mode == HVACMode.HEAT  # guard skipped the raw string
+
+
+async def test_f1_review_absent_mode_decode_is_silent(wire, make_connector, caplog):
+    """016 review round 1 follow-up 1: status ON but no 0xB0 decode —
+    0xB0 not in getmap, or read before the first poll — data.get returns
+    None. Absence of data is not an unknown mode: hvac_mode returns OFF
+    and hvac_action IDLE, both silently (no 'Unknown HVAC mode None'
+    warning, not even a debug line). The pop mirrors T4's 0xBB trick —
+    the Wire profile always answers 0xB0, so dropping the key is the
+    only honest way to reach the absent-data shape offline."""
+    connector, entity = await make_climate(make_connector)
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+
+    connector.data.pop(ENL_HVAC_MODE)
+
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.hvac_action == HVACAction.IDLE
+    assert _climate_warnings(caplog) == []
+    assert not [
+        r
+        for r in caplog.records
+        if r.name == LOGGER and "Unknown HVAC mode" in r.getMessage()
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 016 F1 — the _set_attrs guard and the 'off' decode
+# ---------------------------------------------------------------------------
+
+
+async def test_f1_invalid_setting_not_recorded_as_idle(wire, make_connector):
+    """016 F1 _set_attrs guard, in three steps (016 §4): an unknown byte
+    alone cannot reach the as_idle path — it takes hvac_mode's else
+    branch — so the guard is exercised through the pinned sequence:
+    heat -> unknown -> 'other'. as_idle is set on _user_options
+    directly: the F1 fix lands before F3 (§6 landing order), so the
+    config-entry path is not live yet. Pre-fix, _set_attrs stored
+    'Invalid setting' in _last_mode and the final as_idle read returned
+    it verbatim."""
+    connector, entity = await make_climate(make_connector)
+    connector._user_options[ENL_HVAC_MODE] = "as_idle"
+    wire.mode = 0x43  # heat
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
+    wire.mode = 0x50  # unknown byte -> 'Invalid setting'
+    await refresh(connector)
+    entity._set_attrs()
+    # The membership guard skips the raw string: _last_mode survives.
+    assert entity._last_mode == HVACMode.HEAT
+    wire.mode = 0x40  # 'other'
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity.hvac_mode == HVACMode.HEAT  # as_idle returns the last valid mode
+    assert entity.hvac_mode != "Invalid setting"
+
+
+async def test_f1_off_decode_is_silent_and_unrecorded(wire, make_connector, caplog):
+    """016 F1 'off' (0xB0 = 0xFF -> pychonet DICT_41_MODES 'off',
+    HomeAirConditioner.py:39-48), status ON: hvac_mode accepts the
+    legitimate decode silently (membership guard), hvac_action maps it
+    to HVACAction.OFF (the new elif branch) — neither warns — and
+    _set_attrs does NOT record 'off' in _last_mode (the exclusion
+    list), so as_idle keeps returning the last running mode. Pre-fix
+    hvac_action took the unknown branch (warning + IDLE) and 'off' was
+    recorded, so both halves are red pre-fix."""
+    connector, entity = await make_climate(make_connector)
+    wire.mode = 0x43  # heat — the running mode 'off' replaces
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    wire.mode = 0xFF  # 'off' in pychonet's DICT_41_MODES
+    await refresh(connector)
+    assert connector.data[0xB0] == "off"
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.hvac_action == HVACAction.OFF
+    assert _climate_warnings(caplog) == []  # silent acceptance
+    entity._set_attrs()
+    # 'off' is not recorded: _last_mode still holds the last running mode.
+    assert entity._last_mode == HVACMode.HEAT
+
+
+# ---------------------------------------------------------------------------
+# 016 F3 — scalar option plumbing (entry path + update_listener)
+# ---------------------------------------------------------------------------
+
+
+async def test_f3_other_as_off_end_to_end(wire, make_connector):
+    """016 F3 end-to-end: 'as_off' — the initial entry value every
+    discovered entry carries — survives the config entry (the scalar
+    marker's validation accepts it) — 'other' reports OFF/OFF, the
+    default behaviour. Red pre-fix on the plumbing assertion: startup
+    coerced the scalar to False."""
+    connector, entity = await make_climate(
+        make_connector, options={"other_mode": "as_off"}
+    )
+    assert connector._user_options[ENL_HVAC_MODE] == "as_off"
+    wire.mode = 0x40  # 'other'
+    await refresh(connector)
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.hvac_action == HVACAction.OFF
+
+
+async def test_f3_update_listener_other_mode(wire, make_connector, fake_hass):
+    """016 F3 second site: __init__.update_listener stored scalar entry
+    values AS-IS (__init__.py:495-498) — 'bogus' landed in _user_options
+    unvalidated. The shared resolve_user_option helper makes the
+    listener agree with startup: 'bogus' -> False (the red pin; pre-fix
+    it stores 'bogus'), while a valid 'as_idle' survives (the
+    preserved-behaviour pin) and the as_idle read returns the last
+    concrete mode with IDLE action.
+
+    Harness: the real update_listener over the connector make_climate
+    built, registered under real ConfigEntry ids (004 F1 pattern). The
+    listener only touches connector._user_options and
+    _update_option_func: the flag-list change detection returns False
+    (the list resets each call, connectors.py:1019-1022) and
+    _make_batch_request_flags returns None, so no reload fires."""
+    connector, entity = await make_climate(make_connector)
+    instance = {"instance": {"eojgc": 1, "eojcc": 0x30}, "echonetlite": connector}
+    entry = _make_entry("f3-bogus", {"other_mode": "bogus"})
+    fake_hass.data[DOMAIN][entry.entry_id] = [instance]
+    assert await update_listener(fake_hass, entry) is None
+    assert connector._user_options[ENL_HVAC_MODE] is False
+    entry = _make_entry("f3-asidle", {"other_mode": "as_idle"})
+    fake_hass.data[DOMAIN][entry.entry_id] = [instance]
+    assert await update_listener(fake_hass, entry) is None
+    assert connector._user_options[ENL_HVAC_MODE] == "as_idle"
+    wire.mode = 0x43
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity._last_mode == HVACMode.HEAT
+    wire.mode = 0x40
+    await refresh(connector)
+    entity._set_attrs()
+    assert entity.hvac_mode == HVACMode.HEAT
+    assert entity.hvac_action == HVACAction.IDLE
 
 
 # ---------------------------------------------------------------------------
@@ -676,6 +876,45 @@ async def test_t11_horizontal_option_override(make_connector):
         "center",
         "left",
     ]
+
+
+# ---------------------------------------------------------------------------
+# 016 F4 — the horizontal list must not fall back to the vertical option
+# ---------------------------------------------------------------------------
+
+
+async def test_f4_horizontal_list_excludes_vertical_positions(
+    make_connector, monkeypatch
+):
+    """016 F4: the ha_ui_swing fallback in the horizontal-swing derivation
+    leaked vertical positions (AIRFLOW_VERT keys) into
+    _attr_swing_horizontal_modes; async_set_swing_horizontal_mode routes
+    unknown names to setAirflowHoriz, whose AIRFLOW_HORIZ lookup raises
+    KeyError (HomeAirConditioner.py:538) — so the UI list offered a mode
+    that could not be selected. Pre-fix the list below contains
+    'upper'/'central' and selecting one raises KeyError: 'upper' (016
+    §4's red). Post-fix: ha_ui_swing stays vertical-only (the T10 pin),
+    the horizontal list falls through to the 0xA5 defaults, and every
+    advertised horizontal mode routes and sets without raising."""
+    connector, entity = await make_climate(
+        make_connector, options={"ha_ui_swing": ["upper", "central"]}
+    )
+    # The vertical list takes ha_ui_swing (015 T10 pin — unchanged).
+    assert entity._attr_swing_modes == ["upper", "central"]
+    # The horizontal list contains no vertical positions: unset
+    # swing_horiz falls through to the 0xA5 defaults + prepends.
+    assert entity._attr_swing_horizontal_modes == [
+        "vert-horiz",
+        "horiz",
+        "auto-horiz",
+        *DEFAULT_SWING_HORIZ_MODES,
+    ]
+    # The KeyError path: selecting every advertised horizontal mode
+    # (0xA1/0xA3/0xA5 routing) does not raise.
+    tasks = _track_verify_tasks(connector, monkeypatch)
+    for mode in entity._attr_swing_horizontal_modes:
+        await entity.async_set_swing_horizontal_mode(mode)
+    await asyncio.gather(*tasks)
 
 
 # ---------------------------------------------------------------------------

@@ -61,6 +61,14 @@ DEFAULT_SWING_MODES = ["auto-vert"] + list(
 DEFAULT_SWING_HORIZ_MODES = list(AIRFLOW_HORIZ.keys())
 DEFAULT_PRESET_MODES = list(SILENT_MODE.keys())  # ["normal", "high-speed", "silent"]
 
+# The decoded 0xB0 values that are valid HVACMode strings (HVACMode is a
+# StrEnum). pychonet's DICT_41_MODES also maps 0xFF to 'off' — a
+# legitimate decode accepted silently (016 F1). Anything else (e.g. the
+# 'Invalid setting' fallback for unknown bytes, epc_functions.py:108)
+# is guarded at every exit point: hvac_mode's else branch, hvac_action's
+# unknown branch, and _set_attrs' _last_mode recording.
+_HVAC_MODE_VALUES = frozenset(mode.value for mode in HVACMode)
+
 SERVICE_SET_HUMIDIFER_DURING_HEATER = "set_humidifier_during_heater"
 ATTR_STATE = "state"
 ATTR_HUMIDITY = "humidity"
@@ -147,6 +155,14 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         self._attr_preset_modes = DEFAULT_PRESET_MODES
 
         self._last_mode = HVACMode.OFF
+        # 016 F1: warn-once-per-decoded-string seen set for unknown 0xB0
+        # decodes, shared by the hvac_mode guard and hvac_action's unknown
+        # branch. Pychonet maps every unknown byte to the same 'Invalid
+        # setting' string and the raw byte is not reachable from the
+        # entity, so the key is the decode, not the byte (review round 1
+        # follow-up 2). Initialised here because the properties can be
+        # read before any lazy init would run (016 §2 implementation note).
+        self._warned_unknown_modes: set = set()
 
         self._attr_available = True
 
@@ -187,6 +203,13 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         if self.coordinator.data[ENL_STATUS] != DATA_STATE_ON:
             return HVACMode.OFF
 
+        if _val is None:
+            # 016 review round 1: no decode available (0xB0 not in getmap,
+            # or read before the first poll). Absence of data is not an
+            # unknown mode — return OFF silently, no warning. hvac_action
+            # carries the parallel silent IDLE branch.
+            return HVACMode.OFF
+
         if _val == "auto":
             return HVACMode.HEAT_COOL
         elif _val == "other":
@@ -195,8 +218,27 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
                 return getattr(self, "_last_mode", HVACMode.OFF)
             else:
                 return HVACMode.OFF
-        else:
+        elif _val in _HVAC_MODE_VALUES:
+            # Legitimate decodes (cool/heat/dry/fan_only/off) return as-is.
             return _val
+        else:
+            # 016 F1: an unknown 0xB0 byte decodes to a raw string (e.g.
+            # 'Invalid setting') that a HVACMode-typed property must not
+            # yield. OFF is the safe mapping: hvac_modes must contain the
+            # return value, and OFF is the only universally available
+            # member. Warn once per distinct DECODED STRING, then debug
+            # (016 §2) — the raw byte is not reachable from the entity, so
+            # the seen set is keyed on the decode. The OFF-mode/IDLE-action
+            # pairing for an unknown byte is deliberate (review round 1
+            # follow-up 3): hvac_action's OFF stays reserved for status-OFF
+            # and the 'off' decode, so mapping an unrepresentable mode to
+            # OFF would conflate a decode gap with a real off state.
+            if _val in self._warned_unknown_modes:
+                _LOGGER.debug(f"Unknown HVAC mode {_val}")
+            else:
+                _LOGGER.warning(f"Unknown HVAC mode {_val}")
+                self._warned_unknown_modes.add(_val)
+            return HVACMode.OFF
 
     @property
     def hvac_action(self) -> HVACAction:
@@ -228,8 +270,25 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
                 return HVACAction.IDLE
             else:
                 return HVACAction.OFF
+        elif mode == HVACMode.OFF:
+            # 016 F1: 'off' (0xB0 = 0xFF) is a legitimate decode — map it
+            # to OFF silently instead of the unknown branch's warning.
+            return HVACAction.OFF
+        elif mode is None:
+            # 016 review round 1: no decode available — not an unknown
+            # mode, so no warning. hvac_mode's silent OFF above is the
+            # parallel branch for the same absent-data gap.
+            return HVACAction.IDLE
         else:
-            _LOGGER.warning(f"Unknown HVAC mode {mode}")
+            # Unknown value: IDLE return unchanged; warn once per distinct
+            # DECODED STRING via the shared seen set (016 §2), then debug.
+            # The OFF-mode/IDLE-action pairing is deliberate — see
+            # hvac_mode's unknown branch for the reasoning.
+            if mode in self._warned_unknown_modes:
+                _LOGGER.debug(f"Unknown HVAC mode {mode}")
+            else:
+                _LOGGER.warning(f"Unknown HVAC mode {mode}")
+                self._warned_unknown_modes.add(mode)
             return HVACAction.IDLE
 
     @property
@@ -320,7 +379,11 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
         # Update _last_mode based on current hvac mode
         if self.coordinator.data[ENL_STATUS] == DATA_STATE_ON:
             mode = self.coordinator.data.get(ENL_HVAC_MODE)
-            if mode and mode not in ("auto", "other"):
+            # 016 F1: membership guard so _last_mode only ever holds valid
+            # HVACMode values; 'off' joins the exclusion list — it is not
+            # a running mode, and recording it would make as_idle return
+            # OFF instead of the last running mode (016 §2).
+            if mode in _HVAC_MODE_VALUES and mode not in ("auto", "other", "off"):
                 self._last_mode = mode
 
     async def async_set_fan_mode(self, fan_mode):
@@ -530,9 +593,12 @@ class EchonetClimate(EchonetEntity, ClimateEntity):
             _modes = self.coordinator._user_options.get(ENL_AIR_HORZ)
             if _modes and len(_modes):
                 self._attr_swing_horizontal_modes = list(_modes)
-            elif _modes := self.coordinator._user_options.get(OPTION_HA_UI_SWING):
-                self._attr_swing_horizontal_modes = list(_modes)
             else:
+                # 016 F4: no ha_ui_swing fallback here — that option is
+                # the VERTICAL list; leaking it into the horizontal one
+                # offered modes async_set_swing_horizontal_mode cannot
+                # route (KeyError in setAirflowHoriz). An unset
+                # swing_horiz falls through to the 0xA5 defaults.
                 self._attr_swing_horizontal_modes = list(DEFAULT_SWING_HORIZ_MODES)
 
         # Add auto-horiz from ENL_AUTO_DIRECTION if that EPC is settable

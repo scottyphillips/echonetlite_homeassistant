@@ -28,6 +28,7 @@ from .const import (
     ENL_OP_CODES,
     ENL_SUPER_CODES,
     ENL_SUPER_ENERGES,
+    HVAC_MODE_OPTIONS,
     MISC_OPTIONS,
     TEMP_OPTIONS,
     USER_OPTIONS,
@@ -75,6 +76,35 @@ _host_semaphores: dict[str, asyncio.Semaphore] = {}
 # sequence, so both the command itself and the sequence as a whole are bounded.
 SHARP_SET_COMMAND_TIMEOUT = 15
 SHARP_SET_OVERALL_TIMEOUT = 45
+
+
+def resolve_user_option(option: str, entry_options) -> Any:
+    """Resolve one USER_OPTIONS entry value against its schema (016 F3).
+
+    Both application sites — the connector startup loop and
+    ``__init__.update_listener`` — share this helper so they agree on
+    what gets stored in ``_user_options`` (they disagreed before:
+    startup coerced every non-list value to False, the listener stored
+    scalars as-is).
+
+    Returns the value to store, or ``None`` when the entry carries no
+    value for the option (the callers' skip condition). Scalar entries
+    (the ``"scalar"`` marker, e.g. ``other_mode``) are validated against
+    ``HVAC_MODE_OPTIONS``; anything else falls back to ``False`` (the
+    pre-016 coercion, now validated rather than shape-inferred). List
+    entries keep the non-empty-list-or-``False`` rule.
+    """
+    raw = entry_options.get(USER_OPTIONS[option]["option"])
+    if raw is None:
+        return None
+    if USER_OPTIONS[option].get("scalar"):
+        # isinstance guard: a hand-edited unhashable value must not make
+        # the membership test raise (016 §2 audit — the helper hardens
+        # hand-edited entries; flow-produced ones are always str/list).
+        return raw if isinstance(raw, str) and raw in HVAC_MODE_OPTIONS else False
+    if isinstance(raw, list) and len(raw) > 0:
+        return raw
+    return False
 
 
 def regist_as_inputs(epc_function_data):
@@ -307,12 +337,12 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
 
         # Apply user-configurable options from config entry
         for option in USER_OPTIONS.keys():
-            if entry.options.get(USER_OPTIONS[option]["option"]) is not None:
-                option_value = entry.options.get(USER_OPTIONS[option]["option"])
-                if isinstance(option_value, list) and len(option_value) > 0:
-                    self._user_options[option] = option_value
-                else:
-                    self._user_options[option] = False
+            # 016 F3: one shared helper (with __init__.update_listener)
+            # applies the USER_OPTIONS schema — scalar entries validated,
+            # lists unchanged.
+            value = resolve_user_option(option, entry.options)
+            if value is not None:
+                self._user_options[option] = value
 
         # Apply temperature range options from TEMP_OPTIONS defaults (or config values)
         for option in TEMP_OPTIONS.keys():
