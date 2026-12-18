@@ -117,9 +117,12 @@ All verified still present at baseline:
 
 ## 2. Pending maintainer decisions — decisions first; any fix follows the normal proposal flow
 
-- **Publish the 4.0.10 tag and release** — master carries version 4.0.10 in
-  `manifest.json` (last tag: `4.0.9`); the publish was deliberately held
-  (012, 2026-12-17). A release decision, not a code task.
+- ~~**Publish the 4.0.10 tag and release**~~ — **Done 2026-12-18**: tag
+  `4.0.10` (`cefc03e`, the 017 merge) pushed and the GitHub release
+  published ("4.0.10 - pychonet 2.8.3, new device support and reliability
+  fixes"); suite 457 passed / 1 skipped and the static gates green at the
+  tagged commit. HACS/marketplace picks the version up from the tag. The
+  publish had been deliberately held (012, 2026-12-17).
 - **014-F1 — WTY2001 special-case branch** (moved from §1, rev 3): a
   decision first, then a small fix if warranted — not silent deletion.
   [014](proposals/archive/014-setup-and-discovery-tests.md) §6 F1; PR #304
