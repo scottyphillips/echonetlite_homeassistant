@@ -1,6 +1,10 @@
 # Proposal 018: Sensor dynamic icon fix (008-F2)
 
-> **Status:** Proposed
+> **Status:** Approved — via PR #311 (merge `da85be6`): spec-only after
+> review rounds 1-2 (six points + three nits, all incorporated).
+> Implementation queued, test-first G1 → G2/G2b → G3 with the
+> red-before-fix runs shown in the PR; §6 gates include the G2b harness
+> declaration and the post-fix repro demo.
 > **Created:** 2026-12-18
 > **Source:** [outstanding-tasks](../outstanding-tasks.md) §1 (008-F2,
 > trace completed rev 2/3), originating from

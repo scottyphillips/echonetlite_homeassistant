@@ -53,6 +53,9 @@ Small real bug: HA keeps showing the init-time icon.
 
 - **Source:** [008](proposals/archive/008-sensor-value-pipeline-tests.md)
   §4 F2 ("review confirmed, separate fix later").
+- **Spec:** [018](proposals/018-sensor-dynamic-icon-fix.md) — approved via
+  PR #311 (`da85be6`) after review rounds 1-2; implementation queued
+  test-first (the spec's §4 G1-G4 plan supersedes the sketch below).
 - **Trace (rev 2, corrected rev 3, at baseline):** `ProcessingContext`
   receives `attributes=self._sensor_attributes` (`sensor.py:540`) and
   `__init__` stores it **without a copy** (`:481`) — so `IconProcessor`'s
