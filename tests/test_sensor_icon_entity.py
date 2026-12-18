@@ -76,10 +76,11 @@ async def make_sensor(make_connector, attributes, op_code, number=1):
 async def test_g1_shared_dict_contamination_guard(make_connector):
     """Two entities sharing one op_code attrs dict must not contaminate it.
 
-    Pre-fix all three load-bearing assertions fail: the setup-style shared
-    dict is contaminated to the last writer's icon (+5 then -5 → arrow-down),
-    and both entities serve the init-time ``None`` snapshot because no
-    ``icon`` override exists.
+    The contamination guard leads (round-2 review): pre-fix the shared
+    dict is contaminated to the last writer's icon (+5 then -5 →
+    arrow-down) and the guard fails first; the icon assertions after it
+    would also fail pre-fix (both entities serve the init-time ``None``
+    snapshot — no ``icon`` override exists).
     """
     shared = dict(POWER_TRIPLET)
     a, conn_a = await make_sensor(make_connector, shared, 0xD3, number=1)
@@ -90,9 +91,11 @@ async def test_g1_shared_dict_contamination_guard(make_connector):
 
     assert a.get_attr_native_value() == 5
     assert b.get_attr_native_value() == -5
+    # Guard first (round-2 review): the most direct contamination check —
+    # mutation (a) must fail here, not only via the icon assertions.
+    assert CONF_ICON not in shared
     assert a.icon == "mdi:battery-arrow-up"
     assert b.icon == "mdi:battery-arrow-down"
-    assert CONF_ICON not in shared
 
 
 # ---------------------------------------------------------------------------

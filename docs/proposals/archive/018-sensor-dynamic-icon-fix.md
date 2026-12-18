@@ -9,7 +9,7 @@
 > items are fixed — both fixed in this PR. Gates: 465 passed / 1 skipped;
 > black, flake8, compileall clean.
 > **Created:** 2026-12-18
-> **Source:** [outstanding-tasks](../outstanding-tasks.md) §1 (008-F2,
+> **Source:** [outstanding-tasks](../../outstanding-tasks.md) §1 (008-F2,
 > trace completed rev 2/3), originating from
 > [008](008-sensor-value-pipeline-tests.md) §4 F2 ("review confirmed,
 > separate fix later").
@@ -247,6 +247,8 @@ Mutation demos for the implementation PR:
   re-reading the dict → G1/G2 icon assertions go red (triplet serves
   the init-time `None`, solar the static outline) — pins the re-read
   semantics specifically, not just the property's existence.
+  (Actual: `AttributeError` — `_attr_icon` is never assigned after the
+  §5 removal, so every icon read raises; details in §6.)
 
 ## 5. Production change summary
 
@@ -277,7 +279,10 @@ No other production file changes. No const.py changes.
       `outline == filled`; G3 4/4 green by design (no-data paths must
       not change). Re-run at review round 1 against the 8-test file
       (G3b added): 4 failed / 4 passed — the same three snapshot
-      assertions plus G3b.
+      assertions plus G3b. Round-2 re-run (G1's guard moved ahead of
+      the icon assertions): 4 failed / 4 passed — G1 via the guard
+      (`assert 'icon' not in {...}`, contaminated to the last writer),
+      G2/G2b `outline == filled`, G3b `None == arrow-up`.
 - [x] Fix landed; G1–G3 + G2b green; G4 docstring reworded; suite green
       (`.venv/bin/python -m pytest tests -q`; baseline 457 passed /
       1 skipped at `aaa11c4` — re-count at merge). — 465 passed /
@@ -285,12 +290,14 @@ No other production file changes. No const.py changes.
       branch-point count equals the baseline and the +8 are exactly the
       new guards (G1/G2/G2b/G3×4/G3b).
 - [x] Mutation demos (a)/(b)/(c) red, then reverted (`git diff` clean).
-      — Re-run verbatim at review round 1 against the 8-test file
-      (G3b added): (a) drop the copy: 1 red — G1 via the `a.icon`
-      assertion (`'mdi:battery-arrow-down' == 'mdi:battery-arrow-up'`,
-      B's last-write leaks into A's read); the trailing
-      `CONF_ICON not in shared` guard is not reached (pytest stops at
-      the first failure). (b) disable the property: 6 red — G1/G2/G3b
+      — Re-run verbatim at review rounds 1-2 against the 8-test file
+      (G3b added; G1 guard-first from round 2): (a) drop the copy:
+      1 red — G1 via the guard (`assert 'icon' not in {...}`: B's
+      last-write leaked into the shared dict); the round-2 reorder
+      moved the guard ahead of the icon assertions so this is the
+      failure (a) now hits (round-1 order: the icon assertions failed
+      first — `'mdi:battery-arrow-down' == 'mdi:battery-arrow-up'` —
+      guard unreached). (b) disable the property: 6 red — G1/G2/G3b
       `None == expected`, G2b `KeyError: 'icon'`, G3-solar ×2
       `None != static` (Entity.icon falls back to None: entity.py:899-
       906 — no `_attr_icon`, no entity_description); G3-triplet ×2
@@ -314,13 +321,21 @@ No other production file changes. No const.py changes.
 - [x] `.venv/bin/black --check tests/ custom_components/` clean.
 - [x] `flake8 custom_components tests --count --select=E9,F63,F7,F82`
       and `python -m compileall -q custom_components tests` clean.
-- [ ] `git diff --stat` touches `custom_components/echonetlite/sensor.py`,
-      `tests/`, `docs/` only.
-- [ ] On merge: outstanding-tasks §1 008-F2 item moves to §5 (closed),
+- [x] `git diff --stat` touches `custom_components/echonetlite/sensor.py`,
+      `tests/`, `docs/` only. — verified at round 2 against `406e937`:
+      `sensor.py`, `tests/test_sensor_icon_entity.py` (new),
+      `tests/test_sensor_value_pipeline.py` (G4 docstring), the
+      archived proposal (+ rename), `docs/proposals/README.md`,
+      `docs/outstanding-tasks.md` — nothing else.
+- [x] On merge: outstanding-tasks §1 008-F2 item moves to §5 (closed),
       README row updated. Manifest bump to 4.0.11 — in this PR or at
       release time is the maintainer's call (012 precedent: bumped in
       the uplift PR; 4.0.10 tag is already published, so master now
-      runs ahead of the tag).
+      runs ahead of the tag). — Tracker §1 → §5 + README row +
+      proposal header flipped in-PR per the round-1 review direction
+      (`f755a02`); merge-sha backfill post-merge (`cefc03e`/`406e937`
+      precedent). Manifest bump remains deferred to merge/release —
+      maintainer's call.
 
 ## 7. Non-goals
 
