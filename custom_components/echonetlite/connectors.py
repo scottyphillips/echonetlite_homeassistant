@@ -39,6 +39,7 @@ from .sharp import (
     SHARP_AIR_CLEANER_MODELS,
     sharp_command,
     sharp_fields,
+    sharp_is_state,
     sharp_modes,
     sharp_raw,
     sharp_value,
@@ -769,6 +770,11 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             # Drop any None values — a device push should never produce None,
             # but guard against it so we never overwrite good cached data.
             new_data = {k: v for k, v in new_data.items() if v is not None}
+            if self.is_sharp_air_cleaner and not sharp_is_state(new_data.get(0xF3)):
+                # On a SET acknowledgement pychonet caches the sent payload,
+                # mask included, and fires this callback. That is the command,
+                # not the device's state; keep the last real F3 instead.
+                new_data.pop(0xF3, None)
 
             if not new_data:
                 return

@@ -70,6 +70,11 @@ def sharp_raw(value):
     return value if isinstance(value, bytes) else None
 
 
+def sharp_is_state(raw):
+    """Whether an F3 value is device state rather than an echoed SET command."""
+    return raw is None or not isinstance(raw, bytes) or raw[:4] == bytes(4)
+
+
 def sharp_value(data, key):
     """Decode a proven field; malformed, unsupported and sentinel data are None."""
     epc = 0xF3 if key == "mode" else sharp_field(key)[0]

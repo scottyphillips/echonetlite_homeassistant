@@ -687,3 +687,22 @@ async def test_sharp_presets_have_display_names_in_every_language(device):
         select_states = entity["select"]["sharp_air_cleaner"]["state"]
         for mode in c.sharp_modes:
             assert fan_states[mode] and select_states[mode], (path.name, mode)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["child-lock", "mode"])
+async def test_set_acknowledgement_never_publishes_the_command_as_state(device, key):
+    """pychonet caches the sent SET payload when the device acknowledges it and
+    fires the push callback; that payload's mask must not reach the entities
+    as an unknown mode, not even for one update."""
+    make, wire, _, _, _ = device
+    c = make()
+    await c.startup()
+    c.data = await c._instance.update([0x80, 0xA0, 0xF1, 0xF2, 0xF3])
+    seen = []
+    c.async_add_listener(lambda: seen.append(sharp_value(c.data, "mode")))
+    if key == "mode":
+        await c.async_set_sharp_fan_mode("high")
+    else:
+        await c.async_set_sharp_setting(key, True)
+    assert seen and None not in seen
