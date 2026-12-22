@@ -2,7 +2,7 @@ import logging
 from homeassistant.const import CONF_ICON, CONF_NAME
 from homeassistant.components.select import SelectEntity
 from .base_entity import EchonetEntity
-from .sharp import SHARP_MODES, sharp_value
+from .sharp import sharp_value
 from pychonet.HomeAirConditioner import (
     ENL_AIR_HORZ,
     ENL_AIR_VERT,
@@ -135,7 +135,7 @@ class EchonetSelect(EchonetEntity, SelectEntity):
     def options(self) -> list:
         """Return available select options, with user override support."""
         if self._code == ENL_FANSPEED and self.coordinator.is_sharp_air_cleaner:
-            return list(SHARP_MODES)
+            return list(self.coordinator.sharp_modes)
         if self._code in self._user_option_epcs:
             if self.coordinator._user_options[self._code] is not False:
                 return self.coordinator._user_options[self._code]
