@@ -130,6 +130,19 @@
           "auto-vert": "Automático Vertical",
           "auto-horiz": "Automático Horizontal"
         }
+      },
+      "sharp_air_cleaner": {
+        "state": {
+          "auto": "Automático (IA)",
+          "fan_auto": "Automático",
+          "low": "Baixo",
+          "medium": "Médio",
+          "high": "Alto",
+          "sleep": "Dormir",
+          "pollen": "Pólen",
+          "anti_dust": "Antipoeira",
+          "powerful_shot": "Disparo potente"
+        }
       }
     },
     "climate": {
@@ -185,7 +198,26 @@
             }
           }
         }
-      }   
+      }
+    },
+    "fan": {
+      "sharp_air_cleaner": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "Automático (IA)",
+              "fan_auto": "Automático",
+              "low": "Baixo",
+              "medium": "Médio",
+              "high": "Alto",
+              "sleep": "Dormir",
+              "pollen": "Pólen",
+              "anti_dust": "Antipoeira",
+              "powerful_shot": "Disparo potente"
+            }
+          }
+        }
+      }
     }
   }
 }
