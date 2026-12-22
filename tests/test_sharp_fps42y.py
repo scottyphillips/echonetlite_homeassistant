@@ -661,3 +661,29 @@ def test_model_capabilities():
         "fan_auto": 0x10,
         "powerful_shot": 0x50,
     }
+
+
+@pytest.mark.asyncio
+async def test_sharp_presets_have_display_names_in_every_language(device):
+    """Raw keys such as fan_auto must never reach the UI as the label."""
+    import json
+    from pathlib import Path
+
+    make, _, _, _, config = device
+    c = make()
+    await c.startup()
+    fan = EchonetFan(c, config)
+    select = EchonetSelect(c, config, {}, 0xA0)
+    assert fan.translation_key == select.translation_key == "sharp_air_cleaner"
+    root = Path(__file__).parent.parent / "custom_components" / "echonetlite"
+    for path in [
+        root / "strings.json",
+        *sorted((root / "translations").glob("*.json")),
+    ]:
+        entity = json.loads(path.read_text())["entity"]
+        fan_states = entity["fan"]["sharp_air_cleaner"]["state_attributes"][
+            "preset_mode"
+        ]["state"]
+        select_states = entity["select"]["sharp_air_cleaner"]["state"]
+        for mode in c.sharp_modes:
+            assert fan_states[mode] and select_states[mode], (path.name, mode)

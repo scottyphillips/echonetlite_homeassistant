@@ -56,6 +56,7 @@ class EchonetFan(EchonetEntity, FanEntity):
         self._model_fan_modes = None
         if coordinator.is_sharp_air_cleaner:
             self._model_fan_modes = coordinator.sharp_modes
+            self._attr_translation_key = "sharp_air_cleaner"
 
         # Set supported features based on device capabilities
         self._attr_supported_features = FanEntityFeature(0)

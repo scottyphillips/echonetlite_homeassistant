@@ -92,6 +92,8 @@ class EchonetSelect(EchonetEntity, SelectEntity):
         self._config = config
         self._code = epc_code
         self._optimistic = False
+        if epc_code == ENL_FANSPEED and coordinator.is_sharp_air_cleaner:
+            self._attr_translation_key = "sharp_air_cleaner"
         self._server_state = self.coordinator._api._state[
             self.coordinator._instance._host
         ]
