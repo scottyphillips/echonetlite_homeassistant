@@ -505,6 +505,28 @@ async def test_missing_f3_capability_hides_preset_controls(device, missing):
     assert not any(entity._code == 0xA0 for entity in added)
 
 
+@pytest.mark.asyncio
+async def test_pushed_f3_with_change_mask_keeps_verified_state(device):
+    make, _, api, _, _ = device
+    c = make()
+    await c.startup()
+    c.data = await c._instance.update([0xF1, 0xF2, 0xF3, 0xA0])
+    assert sharp_value(c.data, "mode") == "auto"
+    c._ntfPropertyMap = [0xA0, 0xF3]
+    props = api._state[HOST]["instances"][1][0x35][1]
+    # Verbatim FXJ80U notification sent about 3.5 s after selecting "low".
+    tail = "140000000000000000ff000000000000000000000000f0"
+    props[0xF3], props[0xA0] = bytes.fromhex("01000000" + tail), b"\x31"
+    await c.async_update_callback(isPush=True)
+    assert sharp_value(c.data, "mode") == "auto"
+    assert sharp_value(c.data, "led") is True
+    assert c.data[0xA0] == "low"
+    # A plain readback is still accepted.
+    props[0xF3] = bytes.fromhex("00000000" + tail)
+    await c.async_update_callback(isPush=True)
+    assert sharp_value(c.data, "mode") == "low"
+
+
 @pytest.mark.parametrize(
     "led_byte,lit",
     [(0x00, False), (0x10, True), (0xF0, True), (0x01, True), (0x80, True)],
