@@ -45,6 +45,17 @@ FXS120V_READBACK = {
     0xF3: bytes.fromhex("0000000020000000c000000000ff000000000000000000000000f0"),
 }
 
+# Verbatim readback from a physical FXJ80U (US market). F1[3] is Fahrenheit.
+FXJ80U_READBACK = {
+    0xF1: bytes.fromhex(
+        "64006e4022013600f100000004f7761513000000000005e92f00000001033d000000000000000000"
+    ),
+    0xF2: bytes.fromhex(
+        "0c00000000000000000000000000000000000000ff00000100ff0020010000000000000000000000"
+    ),
+    0xF3: bytes.fromhex("00000000200000000000000000ff000000000000000000000000f0"),
+}
+
 
 @pytest_asyncio.fixture(params=sorted(SHARP_AIR_CLEANER_MODELS))
 async def device(fake_hass, request):
@@ -105,7 +116,10 @@ async def test_object_model_discovery_and_instance_isolation(device):
         assert 0xF3 in sum(coordinator._update_flag_batches, [])
         assert 0xF3 not in sum(coordinator._statmap_flag_batches, [])
         data = await coordinator._instance.update([0xF1, 0xF2, 0xF3])
-        assert sharp_value(data, "temperature") == 30
+        model = coordinator._object_product_code
+        assert sharp_value(data, "temperature", model) == (
+            64 if model == "FXJ80U" else 30
+        )
         assert sharp_value(data, "humidity") == 43
         assert sharp_value(data, "pm25") == 18
         assert sharp_value(data, "plasmacluster") is True
@@ -328,7 +342,11 @@ async def test_real_entities_share_coordinator_and_reject_invalid_data(device):
     c.data = await c._instance.update([0xF1, 0xF2, 0xF3])
     c.last_update_success = True
     for key, cls, expected in [
-        ("temperature", sensor.SharpSensor, 30),
+        (
+            "temperature",
+            sensor.SharpSensor,
+            64 if c._object_product_code == "FXJ80U" else 30,
+        ),
         ("humidity", sensor.SharpSensor, 43),
         ("pm25", sensor.SharpSensor, 18),
         ("plasmacluster", binary_sensor.SharpPlasmacluster, True),
@@ -341,6 +359,10 @@ async def test_real_entities_share_coordinator_and_reject_invalid_data(device):
         if cls is sensor.SharpSensor:
             assert entity.native_value == expected
             assert entity.state_class == "measurement"
+            if key == "temperature":
+                assert entity.native_unit_of_measurement == (
+                    "°F" if c._object_product_code == "FXJ80U" else "°C"
+                )
         else:
             assert entity.is_on is expected
         epc = SHARP_FIELDS[key][0]
@@ -529,6 +551,30 @@ def test_real_fxs120v_readback_decodes_every_field():
     assert sharp_value(FXS120V_READBACK, "led") is True
     assert sharp_value(FXS120V_READBACK, "child-lock") is False
     assert sharp_value(FXS120V_READBACK, "plasmacluster") is True
+
+
+def test_real_fxj80u_readback_decodes_every_field():
+    """Regression against verbatim bytes from a physical FXJ80U."""
+    expected = {
+        "temperature": 64,
+        "humidity": 34,
+        "pm25": 1,
+        "mode": "auto",
+        "led": True,
+        "child-lock": False,
+        "plasmacluster": True,
+    }
+    for key, value in expected.items():
+        assert sharp_value(FXJ80U_READBACK, key, "FXJ80U") == value
+
+
+@pytest.mark.parametrize(
+    "raw,expected", [(31, None), (32, 32), (64, 64), (122, 122), (123, None)]
+)
+def test_fxj80u_temperature_is_bounded_in_fahrenheit(raw, expected):
+    f1 = bytearray(40)
+    f1[3] = raw
+    assert sharp_value({0xF1: bytes(f1)}, "temperature", "FXJ80U") == expected
 
 
 @pytest.mark.parametrize("model", sorted(SHARP_AIR_CLEANER_MODELS))

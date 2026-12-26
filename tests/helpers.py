@@ -48,7 +48,8 @@ class SharpAirCleaner(DeviceProfile):
 
     def get_values(self, wire):
         f1, f2, f3 = bytearray(40), bytearray(40), bytearray(27)
-        f1[3], f1[4], f1[28] = 30, 43, 18
+        # FXJ80U (US) reports Fahrenheit.
+        f1[3], f1[4], f1[28] = 64 if wire.model_name == "FXJ80U" else 30, 43, 18
         f2[25] = 0xFF
         f3[4], f3[18], f3[26] = wire.mode, wire.lock, wire.led
         return {
