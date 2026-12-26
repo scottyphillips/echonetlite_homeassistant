@@ -21,4 +21,8 @@ class SharpFieldEntity(EchonetEntity):
 
     @property
     def sharp_state(self):
-        return sharp_value(self.coordinator.data, self._sharp_key)
+        return sharp_value(
+            self.coordinator.data,
+            self._sharp_key,
+            self.coordinator._object_product_code,
+        )

@@ -3,7 +3,9 @@
 # Air-cleaner models whose F1/F2/F3 payloads have been verified byte for byte
 # against the physical device. Adding a model here is only correct once its
 # readback has been confirmed; the layout is not assumed from the model name.
-SHARP_AIR_CLEANER_MODELS = frozenset({"FPS42Y", "FXS120V"})
+SHARP_AIR_CLEANER_MODELS = frozenset({"FPS42Y", "FXS120V", "FXJ80U"})
+# US models report F1 temperature in whole degrees Fahrenheit.
+SHARP_FAHRENHEIT_MODELS = frozenset({"FXJ80U"})
 
 SHARP_MODES = {
     "auto": 0x20,
@@ -37,7 +39,7 @@ def sharp_raw(value):
     return value if isinstance(value, bytes) else None
 
 
-def sharp_value(data, key):
+def sharp_value(data, key, model=None):
     """Decode a proven field; malformed, unsupported and sentinel data are None."""
     epc = 0xF3 if key == "mode" else sharp_field(key)[0]
     raw = data.get(epc)
@@ -53,6 +55,8 @@ def sharp_value(data, key):
         )
     if key == "temperature":
         value = int.from_bytes(raw[3:4], "big", signed=True)
+        if model in SHARP_FAHRENHEIT_MODELS:
+            return value if 32 <= value <= 122 else None
         # Official app clips <=-1 and >=51 rather than showing exact data.
         return value if 0 <= value <= 50 else None
     if key == "humidity":
