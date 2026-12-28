@@ -181,11 +181,25 @@
               "left-lc-center": "<< < ||",
               "left-lc-center-right": "<< < || >>",
               "left-lc-center-rc": "<< < || >",
-              "left-lc-center-rc-right": "<< < || > >>"
+              "left-lc-center-rc-right": "<< < || > >>",
+              "upper": "Cima",
+              "upper-central": "Centro-cima",
+              "central": "Centro",
+              "lower-central": "Centro-baixo",
+              "lower": "Baixo",
+              "not-used": "Não utilizado (desligado)",
+              "vert": "Vertical",
+              "horiz": "Horizontal",
+              "vert-horiz": "Vertical-horizontal",
+              "auto": "Automático",
+              "non-auto": "Não automático",
+              "auto-vert": "Vertical automático",
+              "auto-horiz": "Horizontal automático"
             }
           }
         }
       }   
     }
-  }
+  },
+  "title": "ECHONETLite"
 }
