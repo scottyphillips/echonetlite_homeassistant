@@ -22,11 +22,13 @@ from custom_components.echonetlite.connectors import ECHONETConnector
 from custom_components.echonetlite.fan import EchonetFan
 from custom_components.echonetlite.select import EchonetSelect
 from custom_components.echonetlite.sharp import (
+    _COMMON_FIELDS,
     SHARP_AIR_CLEANER_MODELS,
     SHARP_FIELDS,
     SHARP_MODES,
     sharp_field,
     sharp_fields,
+    sharp_is_state,
     sharp_modes,
     sharp_value,
 )
@@ -67,6 +69,41 @@ KILS50_TANK_EMPTY = {
     ),
     0xF3: bytes.fromhex("00000000100000000000000000ff00ff0000000000000000000000"),
 }
+
+# Verbatim readback from a physical KI-SX75: 21 C, 58 %, PM2.5 0,
+# Plasmacluster on, child lock off, おまかせ (0x20) mode.
+KISX75_READBACK = {
+    0xF1: bytes.fromhex(
+        "6400a0153a030000026540000e3e3a3d013d0102d00015b3c80000000000e200e200000000000000"
+    ),
+    0xF2: bytes.fromhex(
+        "0900000000000000000000000000000000000200ff00000000ff001001000000000000ff00ff0000"
+    ),
+    0xF3: bytes.fromhex("00000000200000000000000000ff00000000000000000000000000"),
+}
+
+# One F3 capture per panel mode on the KI-SX75. 0x10 (自動) and 0x30
+# (飛沫粒子) are the two modes this model adds to the shared seven.
+KISX75_F3_BY_MODE = {
+    "auto": bytes.fromhex("00000000200000000000000000ff00000000000000000000000000"),
+    "fan_auto": bytes.fromhex("00000000100000000000000000ff00000000000000000000000000"),
+    "low": bytes.fromhex("00000000140000000000000000ff00000000000000000000000000"),
+    "medium": bytes.fromhex("00000000150000000000000000ff00000000000000000000000000"),
+    "high": bytes.fromhex("00000000160000000000000000ff00000000000000000000000000"),
+    "sleep": bytes.fromhex("00000000110000000000000000ff00000000000000000000000000"),
+    "pollen": bytes.fromhex("00000000130000000000000000ff00000000000000000000000000"),
+    "droplet": bytes.fromhex("00000000300000000000000000ff00000000000000000000000000"),
+    "anti_dust": bytes.fromhex(
+        "00000000400000000000000000ff00000000000000000000000000"
+    ),
+}
+
+# Captured INF with a nonzero F3 change mask (same masked F3 class as the
+# KI-SX75); pychonet caches SET acknowledgements in this shape too, so it
+# must never be decoded as reported state.
+KISX75_CHANGE_MASK = bytes.fromhex(
+    "01000000140000000000000000ff000000000000000000000000f0"
+)
 
 
 @pytest_asyncio.fixture(params=sorted(SHARP_AIR_CLEANER_MODELS))
@@ -244,7 +281,10 @@ async def test_switch_commands_preserve_mode(device, key, mask, offset, on, requ
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("option,code", [("fan_auto", 0x10), ("powerful_shot", 0x50)])
+@pytest.mark.parametrize(
+    "option,code",
+    [("fan_auto", 0x10), ("droplet", 0x30), ("powerful_shot", 0x50)],
+)
 async def test_model_specific_modes_only_reach_models_that_have_them(
     device, option, code
 ):
@@ -628,6 +668,59 @@ def test_real_kils50_readback_decodes_every_field():
     assert sharp_value(KILS50_TANK_EMPTY, "mode") == "fan_auto"
 
 
+def test_real_kisx75_readback_decodes_every_field():
+    """Regression against verbatim bytes from a physical KI-SX75."""
+    assert sharp_value(KISX75_READBACK, "temperature") == 21
+    assert sharp_value(KISX75_READBACK, "humidity") == 58
+    assert sharp_value(KISX75_READBACK, "pm25") == 0
+    assert sharp_value(KISX75_READBACK, "mode") == "auto"
+    assert sharp_value(KISX75_READBACK, "child-lock") is False
+    assert sharp_value(KISX75_READBACK, "plasmacluster") is True
+    assert set(KISX75_F3_BY_MODE) == {
+        "auto",
+        "fan_auto",
+        "low",
+        "medium",
+        "high",
+        "sleep",
+        "pollen",
+        "droplet",
+        "anti_dust",
+    }
+    for mode, raw in KISX75_F3_BY_MODE.items():
+        assert sharp_value({0xF3: raw}, "mode") == mode
+
+
+def test_kisx75_capabilities_and_mode_order():
+    """KI-SX75 has the common fields only and appends its two modes after
+    the shared seven so the base preset order stays stable."""
+    assert "KISX75" in SHARP_AIR_CLEANER_MODELS
+    assert (
+        sharp_fields("KISX75")
+        == _COMMON_FIELDS
+        == {
+            "temperature",
+            "humidity",
+            "pm25",
+            "plasmacluster",
+            "child-lock",
+        }
+    )
+    assert list(sharp_modes("KISX75")) == list(SHARP_MODES) + ["fan_auto", "droplet"]
+    assert list(sharp_modes("KISX75").items())[-2:] == [
+        ("fan_auto", 0x10),
+        ("droplet", 0x30),
+    ]
+
+
+def test_kisx75_nonzero_change_mask_is_not_reported_state():
+    """A nonzero F3 change mask is a command/notification, not state."""
+    assert KISX75_CHANGE_MASK[0] != 0
+    assert not sharp_is_state(KISX75_CHANGE_MASK)
+    for key in ("mode", "child-lock"):
+        assert sharp_value({0xF3: KISX75_CHANGE_MASK}, key) is None
+
+
 @pytest.mark.parametrize(
     "state,empty",
     [
@@ -687,6 +780,29 @@ async def test_sharp_presets_have_display_names_in_every_language(device):
         select_states = entity["select"]["sharp_air_cleaner"]["state"]
         for mode in c.sharp_modes:
             assert fan_states[mode] and select_states[mode], (path.name, mode)
+
+
+@pytest.mark.parametrize(
+    "filename,label",
+    [
+        ("strings.json", "Droplet"),
+        ("translations/en.json", "Droplet"),
+        ("translations/ja.json", "飛沫粒子"),
+        ("translations/pt.json", "Gotículas"),
+    ],
+)
+def test_kisx75_droplet_translation_labels(filename, label):
+    """Droplet must have the verified display label in both state maps."""
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent / "custom_components" / "echonetlite"
+    entity = json.loads((root / filename).read_text())["entity"]
+    fan_states = entity["fan"]["sharp_air_cleaner"]["state_attributes"]["preset_mode"][
+        "state"
+    ]
+    select_states = entity["select"]["sharp_air_cleaner"]["state"]
+    assert fan_states["droplet"] == select_states["droplet"] == label
 
 
 @pytest.mark.asyncio

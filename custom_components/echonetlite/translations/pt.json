@@ -135,6 +135,7 @@
         "state": {
           "auto": "Automático (IA)",
           "fan_auto": "Automático",
+          "droplet": "Gotículas",
           "low": "Baixo",
           "medium": "Médio",
           "high": "Alto",
@@ -220,6 +221,7 @@
             "state": {
               "auto": "Automático (IA)",
               "fan_auto": "Automático",
+              "droplet": "Gotículas",
               "low": "Baixo",
               "medium": "Médio",
               "high": "Alto",

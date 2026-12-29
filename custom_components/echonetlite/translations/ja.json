@@ -135,6 +135,7 @@
                 "state": {
                     "auto": "おまかせ",
                     "fan_auto": "自動",
+                    "droplet": "飛沫粒子",
                     "low": "静音",
                     "medium": "中",
                     "high": "強",
@@ -220,6 +221,7 @@
                         "state": {
                             "auto": "おまかせ",
                             "fan_auto": "自動",
+                            "droplet": "飛沫粒子",
                             "low": "静音",
                             "medium": "中",
                             "high": "強",
