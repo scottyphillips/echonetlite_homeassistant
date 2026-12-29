@@ -21,6 +21,7 @@ from homeassistant.util.unit_conversion import VolumeConverter
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.sensor import SensorStateClass
+from .sharp import SHARP_FAHRENHEIT_MODELS
 from .sharp_entity import SharpFieldEntity
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from .base_entity import EchonetEntity
@@ -86,6 +87,11 @@ class SharpSensor(SharpFieldEntity, SensorEntity):
             "humidity": (SensorDeviceClass.HUMIDITY, "%"),
             "pm25": (SensorDeviceClass.PM25, "µg/m³"),
         }[key]
+        if (
+            key == "temperature"
+            and coordinator._object_product_code in SHARP_FAHRENHEIT_MODELS
+        ):
+            self._attr_native_unit_of_measurement = "°F"
 
     @property
     def native_value(self):
