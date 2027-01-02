@@ -776,6 +776,14 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
                 # not the device's state; keep the last real F3 instead.
                 new_data.pop(0xF3, None)
 
+            # Sharp F3 with a nonzero change mask is either our own cached SET
+            # command or a change notification, not a plain readback. Keep the
+            # last verified state instead of blanking it until the next poll.
+            if self.is_sharp_air_cleaner:
+                f3 = new_data.get(0xF3)
+                if isinstance(f3, bytes) and f3[:4] != bytes(4):
+                    del new_data[0xF3]
+
             if not new_data:
                 return
 
