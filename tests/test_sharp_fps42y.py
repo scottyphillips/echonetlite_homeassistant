@@ -26,6 +26,8 @@ from custom_components.echonetlite.sharp import (
     SHARP_FIELDS,
     SHARP_MODES,
     sharp_field,
+    sharp_fields,
+    sharp_modes,
     sharp_value,
 )
 from helpers import Wire
@@ -43,6 +45,27 @@ FXS120V_READBACK = {
         "4000000000000000000000000000000000000000ff00000000ff0020010000000000000000000000"
     ),
     0xF3: bytes.fromhex("0000000020000000c000000000ff000000000000000000000000f0"),
+}
+
+# Verbatim readback from a physical KI-LS50 over the LAN with no cloud
+# registration: おまかせ mode, humidify on, tank full. Each field was
+# correlated with the unit's own display and panel lamps.
+KILS50_READBACK = {
+    0xF1: bytes.fromhex(
+        "62000514280b7d0000000000101065446200000000001118a20000000000af00af000000e8e80184"
+    ),
+    0xF2: bytes.fromhex(
+        "40000000000000000000000000000000000000ff0000010081ff0020010000000000000000000000"
+    ),
+    0xF3: bytes.fromhex("00000000200000000000000000ff00ff0000000000000000000000"),
+}
+# The same unit with the tray float held down until its panel showed the red
+# "add water" drops, in fan mode 自動 (0x10).
+KILS50_TANK_EMPTY = {
+    0xF2: bytes.fromhex(
+        "2000000000000000000000000000000000000000ff00010082ff0010010000000000000000000000"
+    ),
+    0xF3: bytes.fromhex("00000000100000000000000000ff00ff0000000000000000000000"),
 }
 
 
@@ -193,7 +216,11 @@ async def test_all_modes_send_exact_command_and_publish_get(device, option, code
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "key,mask,offset,on",
-    [("led", "00004000", 26, 0xF0), ("child-lock", "00400000", 18, 0xFF)],
+    [
+        ("led", "00004000", 26, 0xF0),
+        ("child-lock", "00400000", 18, 0xFF),
+        ("humidify", "00080000", 15, 0xFF),
+    ],
 )
 @pytest.mark.parametrize("requested", [True, False])
 async def test_switch_commands_preserve_mode(device, key, mask, offset, on, requested):
@@ -202,12 +229,37 @@ async def test_switch_commands_preserve_mode(device, key, mask, offset, on, requ
     await c.startup()
     wire.mode = 0x16
     wire.frames.clear()
+    if key not in c.sharp_fields:
+        # A field this model never confirmed must not reach its wire.
+        with pytest.raises(HomeAssistantError, match="Unsupported Sharp setting"):
+            await c.async_set_sharp_setting(key, requested)
+        assert wire.frames == []
+        return
     await c.async_set_sharp_setting(key, requested)
     payload = bytearray(27)
     payload[:4], payload[offset] = bytes.fromhex(mask), on if requested else 0
     assert wire.frames[0][14:] == bytes(payload)
     assert sharp_value(c.data, key) is requested
     assert sharp_value(c.data, "mode") == "high"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option,code", [("fan_auto", 0x10), ("powerful_shot", 0x50)])
+async def test_model_specific_modes_only_reach_models_that_have_them(
+    device, option, code
+):
+    make, wire, _, _, _ = device
+    c = make()
+    await c.startup()
+    wire.frames.clear()
+    if option not in c.sharp_modes:
+        with pytest.raises(HomeAssistantError, match="Unsupported Sharp setting"):
+            await c.async_set_sharp_fan_mode(option)
+        assert wire.frames == []
+        return
+    await c.async_set_sharp_fan_mode(option)
+    assert wire.frames[0][14:] == bytes.fromhex("01010000") + bytes([code]) + bytes(22)
+    assert sharp_value(c.data, "mode") == option
 
 
 @pytest.mark.asyncio
@@ -332,9 +384,13 @@ async def test_real_entities_share_coordinator_and_reject_invalid_data(device):
         ("humidity", sensor.SharpSensor, 43),
         ("pm25", sensor.SharpSensor, 18),
         ("plasmacluster", binary_sensor.SharpPlasmacluster, True),
+        ("water-tank-empty", binary_sensor.SharpWaterTankEmpty, False),
         ("led", switch.SharpSwitch, True),
         ("child-lock", switch.SharpSwitch, False),
+        ("humidify", switch.SharpSwitch, True),
     ]:
+        if key not in c.sharp_fields:
+            continue
         entity = cls(c, config, key)
         assert entity.unique_id == f"synthetic-object-1-sharp-{key}"
         assert entity.available and entity.sharp_state == expected
@@ -351,10 +407,12 @@ async def test_real_entities_share_coordinator_and_reject_invalid_data(device):
         assert not entity.available
         c.last_update_success = True
     assert not hasattr(binary_sensor.SharpPlasmacluster, "async_turn_on")
+    assert not hasattr(binary_sensor.SharpWaterTankEmpty, "async_turn_on")
     fan = EchonetFan(c, config)
     select = EchonetSelect(c, config, {}, 0xA0)
-    assert fan.preset_modes == select.options == list(SHARP_MODES)
-    for option in SHARP_MODES:
+    assert fan.preset_modes == select.options == list(c.sharp_modes)
+    assert list(SHARP_MODES) == fan.preset_modes[: len(SHARP_MODES)]
+    for option in c.sharp_modes:
         await select.async_select_option(option)
         assert fan.preset_mode == select.current_option == option
     await fan.async_set_preset_mode("low")
@@ -428,6 +486,7 @@ def test_sensor_ranges_and_sentinels(key, offset, size, readings):
         # no such middle state, so an unrecognised byte stays unknown there.
         ("led", 0xF3, 27, 26, 0xF0, True),
         ("child-lock", 0xF3, 27, 18, 0xFF, None),
+        ("humidify", 0xF3, 27, 15, 0xFF, None),
         ("plasmacluster", 0xF2, 40, 25, 0xFF, None),
     ],
 )
@@ -457,10 +516,16 @@ async def test_platform_registration_and_property_map_gates(device, monkeypatch)
     monkeypatch.setattr(
         sensor.entity_platform, "async_get_current_platform", MagicMock()
     )
+    fields = c.sharp_fields
     for platform, cls, count in [
         (sensor, sensor.SharpSensor, 3),
         (binary_sensor, binary_sensor.SharpPlasmacluster, 1),
-        (switch, switch.SharpSwitch, 2),
+        (
+            binary_sensor,
+            binary_sensor.SharpWaterTankEmpty,
+            int("water-tank-empty" in fields),
+        ),
+        (switch, switch.SharpSwitch, len({"led", "child-lock", "humidify"} & fields)),
     ]:
         added = []
         await platform.async_setup_entry(
@@ -547,3 +612,97 @@ def test_every_supported_model_ships_a_quirk_file(model):
         / "0135.py"
     )
     assert quirk.is_file(), f"missing quirk file for {model}: {quirk}"
+
+
+def test_real_kils50_readback_decodes_every_field():
+    """Regression against verbatim bytes from a physical KI-LS50."""
+    assert sharp_value(KILS50_READBACK, "temperature") == 20
+    assert sharp_value(KILS50_READBACK, "humidity") == 40
+    assert sharp_value(KILS50_READBACK, "pm25") == 0
+    assert sharp_value(KILS50_READBACK, "mode") == "auto"
+    assert sharp_value(KILS50_READBACK, "child-lock") is False
+    assert sharp_value(KILS50_READBACK, "plasmacluster") is True
+    assert sharp_value(KILS50_READBACK, "humidify") is True
+    assert sharp_value(KILS50_READBACK, "water-tank-empty") is False
+    assert sharp_value(KILS50_TANK_EMPTY, "water-tank-empty") is True
+    assert sharp_value(KILS50_TANK_EMPTY, "mode") == "fan_auto"
+
+
+@pytest.mark.parametrize(
+    "state,empty",
+    [
+        # Observed on the KI-LS50: off, おまかせ idle, paused by 効果実感,
+        # humidifying, and the panel's red "add water" drops.
+        (0x00, False),
+        (0x01, False),
+        (0x80, False),
+        (0x81, False),
+        (0x82, True),
+        (0x02, None),
+        (0xFF, None),
+    ],
+)
+def test_water_tank_reads_only_observed_states(state, empty):
+    f2 = bytearray(40)
+    f2[24] = state
+    assert sharp_value({0xF2: bytes(f2)}, "water-tank-empty") is empty
+
+
+def test_model_capabilities():
+    """KI-LS50 has humidify and two extra modes but ignores the LED command;
+    the earlier models keep exactly what they had."""
+    base = {"temperature", "humidity", "pm25", "plasmacluster", "child-lock"}
+    for model in ("FPS42Y", "FXS120V"):
+        assert sharp_fields(model) == base | {"led"}
+        assert sharp_modes(model) == SHARP_MODES
+    assert sharp_fields("KILS50") == base | {"humidify", "water-tank-empty"}
+    assert sharp_modes("KILS50") == {
+        **SHARP_MODES,
+        "fan_auto": 0x10,
+        "powerful_shot": 0x50,
+    }
+
+
+@pytest.mark.asyncio
+async def test_sharp_presets_have_display_names_in_every_language(device):
+    """Raw keys such as fan_auto must never reach the UI as the label."""
+    import json
+    from pathlib import Path
+
+    make, _, _, _, config = device
+    c = make()
+    await c.startup()
+    fan = EchonetFan(c, config)
+    select = EchonetSelect(c, config, {}, 0xA0)
+    assert fan.translation_key == select.translation_key == "sharp_air_cleaner"
+    root = Path(__file__).parent.parent / "custom_components" / "echonetlite"
+    for path in [
+        root / "strings.json",
+        *sorted((root / "translations").glob("*.json")),
+    ]:
+        entity = json.loads(path.read_text())["entity"]
+        fan_states = entity["fan"]["sharp_air_cleaner"]["state_attributes"][
+            "preset_mode"
+        ]["state"]
+        select_states = entity["select"]["sharp_air_cleaner"]["state"]
+        for mode in c.sharp_modes:
+            assert fan_states[mode] and select_states[mode], (path.name, mode)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["child-lock", "mode"])
+async def test_set_acknowledgement_never_publishes_the_command_as_state(device, key):
+    """pychonet caches the sent SET payload when the device acknowledges it and
+    fires the push callback; that payload's mask must not reach the entities
+    as an unknown mode, not even for one update."""
+    make, wire, _, _, _ = device
+    c = make()
+    await c.startup()
+    c.data = await c._instance.update([0x80, 0xA0, 0xF1, 0xF2, 0xF3])
+    seen = []
+    c.async_add_listener(lambda: seen.append(sharp_value(c.data, "mode")))
+    if key == "mode":
+        await c.async_set_sharp_fan_mode("high")
+    else:
+        await c.async_set_sharp_setting(key, True)
+    assert seen and None not in seen

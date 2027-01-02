@@ -65,6 +65,16 @@ class SharpPlasmacluster(SharpFieldEntity, BinarySensorEntity):
         return self.sharp_state
 
 
+class SharpWaterTankEmpty(SharpFieldEntity, BinarySensorEntity):
+    """The panel's red "add water" state; read-only."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    @property
+    def is_on(self):
+        return self.sharp_state
+
+
 MAP_BINARY_STATE = {
     True: True,
     "1": True,
@@ -90,6 +100,12 @@ async def async_setup_entry(hass, config, async_add_entities, discovery_info=Non
             entities.append(
                 SharpPlasmacluster(entity["echonetlite"], config, "plasmacluster")
             )
+            if "water-tank-empty" in entity["echonetlite"].sharp_fields:
+                entities.append(
+                    SharpWaterTankEmpty(
+                        entity["echonetlite"], config, "water-tank-empty"
+                    )
+                )
         _LOGGER.debug(f"Configuring ECHONETLite binary sensor {entity}")
         _LOGGER.debug(
             f"Update flags for this binary sensor are {entity['echonetlite']._update_flags_full_list}"

@@ -38,6 +38,9 @@ from .config_flow import ErrorConnect
 from .sharp import (
     SHARP_AIR_CLEANER_MODELS,
     sharp_command,
+    sharp_fields,
+    sharp_is_state,
+    sharp_modes,
     sharp_raw,
     sharp_value,
 )
@@ -442,6 +445,20 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             and 0xF3 in self._setPropertyMap
         )
 
+    @property
+    def sharp_modes(self) -> dict[str, int]:
+        """Preset modes verified on this air cleaner's model."""
+        return sharp_modes(self._object_product_code)
+
+    @property
+    def sharp_fields(self) -> frozenset[str]:
+        """Fields verified on this air cleaner's model."""
+        return (
+            sharp_fields(self._object_product_code)
+            if self.is_sharp_air_cleaner
+            else frozenset()
+        )
+
     async def async_set_sharp_fan_mode(self, option: str) -> None:
         """Set a calibrated preset; actual F3 (not A0) distinguishes the modes."""
         await self.async_set_sharp_setting("mode", option)
@@ -450,6 +467,10 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
         """Write only validated fields and publish actual GET, never ACK state."""
         if not self.sharp_controls_available:
             raise HomeAssistantError("Unsupported Sharp appliance")
+        if (key == "mode" and value not in self.sharp_modes) or (
+            key != "mode" and key not in self.sharp_fields
+        ):
+            raise HomeAssistantError("Unsupported Sharp setting")
         try:
             payload = sharp_command(key, value)
         except (ValueError, TypeError) as err:
@@ -749,6 +770,11 @@ class ECHONETConnector(DataUpdateCoordinator[dict]):
             # Drop any None values — a device push should never produce None,
             # but guard against it so we never overwrite good cached data.
             new_data = {k: v for k, v in new_data.items() if v is not None}
+            if self.is_sharp_air_cleaner and not sharp_is_state(new_data.get(0xF3)):
+                # On a SET acknowledgement pychonet caches the sent payload,
+                # mask included, and fires this callback. That is the command,
+                # not the device's state; keep the last real F3 instead.
+                new_data.pop(0xF3, None)
 
             if not new_data:
                 return

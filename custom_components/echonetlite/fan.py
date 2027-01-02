@@ -12,7 +12,7 @@ from pychonet.CeilingFan import (
 )
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from .base_entity import EchonetEntity
-from .sharp import SHARP_MODES, sharp_value
+from .sharp import sharp_value
 
 from .const import (
     DATA_STATE_ON,
@@ -55,7 +55,8 @@ class EchonetFan(EchonetEntity, FanEntity):
         # AI Auto mode. Its connector uses verified F3 commands instead.
         self._model_fan_modes = None
         if coordinator.is_sharp_air_cleaner:
-            self._model_fan_modes = SHARP_MODES
+            self._model_fan_modes = coordinator.sharp_modes
+            self._attr_translation_key = "sharp_air_cleaner"
 
         # Set supported features based on device capabilities
         self._attr_supported_features = FanEntityFeature(0)
@@ -149,7 +150,7 @@ class EchonetFan(EchonetEntity, FanEntity):
         """Set new fan mode."""
         if self._model_fan_modes is not None:
             if preset_mode not in self._model_fan_modes:
-                raise ValueError(f"Unsupported FP-S42Y fan mode: {preset_mode}")
+                raise ValueError(f"Unsupported Sharp fan mode: {preset_mode}")
             await self.coordinator.async_set_sharp_fan_mode(preset_mode)
             return
         await self.coordinator._instance.setFanSpeed(preset_mode)

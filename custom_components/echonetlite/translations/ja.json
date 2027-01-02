@@ -130,6 +130,19 @@
                     "auto-vert": "上下自動",
                     "auto-horiz": "左右自動"
                 }
+            },
+            "sharp_air_cleaner": {
+                "state": {
+                    "auto": "おまかせ",
+                    "fan_auto": "自動",
+                    "low": "静音",
+                    "medium": "中",
+                    "high": "強",
+                    "sleep": "おやすみ",
+                    "pollen": "花粉",
+                    "anti_dust": "効果実感",
+                    "powerful_shot": "パワフルショット"
+                }
             }
         },
         "climate": {
@@ -195,6 +208,25 @@
                             "non-auto": "手動",
                             "auto-vert": "上下自動",
                             "auto-horiz": "左右自動"
+                        }
+                    }
+                }
+            }
+        },
+        "fan": {
+            "sharp_air_cleaner": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "auto": "おまかせ",
+                            "fan_auto": "自動",
+                            "low": "静音",
+                            "medium": "中",
+                            "high": "強",
+                            "sleep": "おやすみ",
+                            "pollen": "花粉",
+                            "anti_dust": "効果実感",
+                            "powerful_shot": "パワフルショット"
                         }
                     }
                 }

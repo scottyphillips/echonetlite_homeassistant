@@ -39,18 +39,20 @@ class DeviceProfile:
 
 
 class SharpAirCleaner(DeviceProfile):
-    """FPS42Y / FX-S120V air cleaner — the original hard-coded Wire behaviour."""
+    """FPS42Y / FX-S120V / KI-LS50 air cleaner — the original Wire behaviour
+    plus the KI-LS50 humidifier bytes (F2[19], F2[24], F3[15])."""
 
     def init_device(self, wire):
         wire.mode = 0x20
         wire.led = 0xF0
         wire.lock = 0
+        wire.humidify = 0xFF
 
     def get_values(self, wire):
         f1, f2, f3 = bytearray(40), bytearray(40), bytearray(27)
         f1[3], f1[4], f1[28] = 30, 43, 18
-        f2[25] = 0xFF
-        f3[4], f3[18], f3[26] = wire.mode, wire.lock, wire.led
+        f2[19], f2[24], f2[25] = 0xFF, 0x81 if wire.humidify else 0x00, 0xFF
+        f3[4], f3[15], f3[18], f3[26] = wire.mode, wire.humidify, wire.lock, wire.led
         return {
             0x8C: wire.model,
             0x80: b"\x30",
@@ -68,6 +70,8 @@ class SharpAirCleaner(DeviceProfile):
             wire.led = payload[26]
         elif payload[:4] == bytes.fromhex("00400000"):
             wire.lock = payload[18]
+        elif payload[:4] == bytes.fromhex("00080000"):
+            wire.humidify = payload[15]
         else:
             raise AssertionError("Unexpected write mask")
 

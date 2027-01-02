@@ -33,7 +33,7 @@ _POWER_SAVING_EPC_FUNCTIONS = {ENL_POWER_SAVING: EPC_SUPER_FUNCTIONS[ENL_POWER_S
 
 
 class SharpSwitch(SharpFieldEntity, SwitchEntity):
-    """Proven binary LED/child-lock commands with actual GET confirmation."""
+    """Proven binary LED/child-lock/humidify commands with actual GET confirmation."""
 
     @property
     def is_on(self):
@@ -53,7 +53,8 @@ async def async_setup_entry(hass, config, async_add_entities, discovery_info=Non
         if entity["echonetlite"].sharp_controls_available:
             entities.extend(
                 SharpSwitch(entity["echonetlite"], config, key)
-                for key in ("led", "child-lock")
+                for key in ("led", "child-lock", "humidify")
+                if key in entity["echonetlite"].sharp_fields
             )
         eojgc = entity["instance"]["eojgc"]
         eojcc = entity["instance"]["eojcc"]
