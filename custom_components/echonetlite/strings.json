@@ -118,6 +118,7 @@
                 "state": {
                     "auto": "AI auto",
                     "fan_auto": "Auto",
+                    "droplet": "Droplet",
                     "low": "Low",
                     "medium": "Medium",
                     "high": "High",
@@ -203,6 +204,7 @@
                         "state": {
                             "auto": "AI auto",
                             "fan_auto": "Auto",
+                            "droplet": "Droplet",
                             "low": "Low",
                             "medium": "Medium",
                             "high": "High",

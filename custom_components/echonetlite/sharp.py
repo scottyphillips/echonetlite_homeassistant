@@ -3,7 +3,7 @@
 # Air-cleaner models whose F1/F2/F3 payloads have been verified byte for byte
 # against the physical device. Adding a model here is only correct once its
 # readback has been confirmed; the layout is not assumed from the model name.
-SHARP_AIR_CLEANER_MODELS = frozenset({"FPS42Y", "FXS120V", "KILS50"})
+SHARP_AIR_CLEANER_MODELS = frozenset({"FPS42Y", "FXS120V", "KILS50", "KISX75"})
 
 SHARP_MODES = {
     "auto": 0x20,
@@ -16,9 +16,11 @@ SHARP_MODES = {
 }
 # Modes a model adds to the shared seven, each confirmed by SET and readback
 # on that model's panel. KI-LS50: 0x10 is fan "自動" (おまかせ is 0x20),
-# 0x50 is パワフルショット.
+# 0x50 is パワフルショット. KI-SX75: 0x10 is fan "自動" (おまかせ is 0x20),
+# 0x30 is 飛沫粒子.
 SHARP_MODEL_MODES = {
     "KILS50": {"fan_auto": 0x10, "powerful_shot": 0x50},
+    "KISX75": {"fan_auto": 0x10, "droplet": 0x30},
 }
 SHARP_MODE_CODES = SHARP_MODES | {
     name: code for modes in SHARP_MODEL_MODES.values() for name, code in modes.items()
@@ -42,6 +44,7 @@ SHARP_MODEL_FIELDS = {
     "FPS42Y": _COMMON_FIELDS | {"led"},
     "FXS120V": _COMMON_FIELDS | {"led"},
     "KILS50": _COMMON_FIELDS | {"humidify", "water-tank-empty"},
+    "KISX75": _COMMON_FIELDS,
 }
 # F2[24] humidifier states observed on the KI-LS50; anything else is unknown.
 _WATER_TANK_EMPTY = {0x00: False, 0x01: False, 0x80: False, 0x81: False, 0x82: True}
